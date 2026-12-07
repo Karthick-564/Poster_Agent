@@ -54,11 +54,11 @@ def run_polish(target: Path, use_ocr: bool) -> None:
         print("  polished poster ->", res.png)
 
 
-def brief_from_prompt(text: str, brand: str, fmt: str | None, name: str | None) -> Path:
+def brief_from_prompt(text: str, brand: str, fmt: str | None, name: str | None, llm=None) -> Path:
     """Free text -> briefs/<name>/brief.yaml (text copied verbatim from the prompt; anything not found verbatim is dropped and listed)."""
     import yaml
     from poster_agent.ingest.brief import extract_brief
-    brief, problems = extract_brief(text, default_llm(), brand, fmt)
+    brief, problems = extract_brief(text, llm or default_llm(), brand, fmt)
     for pr in problems:
         print("NOTE:", pr)
     base = name or re.sub(r"[^a-z0-9]+", "_", brief.event_title.lower()).strip("_")[:40] or "poster"
@@ -122,13 +122,20 @@ def main() -> None:
     ap.add_argument("--no-publish", action="store_true", help="do not copy the final image to outputs/ (evaluation and experiments)")
     ap.add_argument("--publish", action="store_true", help="copy the final image of an existing run folder (runs/<name>) to outputs/")
     ap.add_argument("--polish-only", action="store_true", help="polish an existing run folder (runs/<name>) without regenerating")
+    ap.add_argument("--freehand", action="store_true", help="Option 2: local VLM designs directly inside VectorCraft with no layout solver")
+    ap.add_argument("--max-turns", type=int, default=16, help="with --freehand: max tool-calling turns")
+    ap.add_argument("--vlm-model", default=None, help="with --freehand: override VLM_MODEL (e.g. qwen3-vl:32b-instruct-q4_K_M)")
     args = ap.parse_args()
 
     if args.prompt:
         text = args.prompt
         if text.startswith("@"):
             text = Path(text[1:]).read_text(encoding="utf-8")
-        args.folder = brief_from_prompt(text, args.brand, args.fmt, args.name)
+        extract_llm = None
+        if args.freehand:
+            from poster_agent.llm import OllamaVisionLLM
+            extract_llm = OllamaVisionLLM(model=args.vlm_model)
+        args.folder = brief_from_prompt(text, args.brand, args.fmt, args.name, llm=extract_llm)
     elif args.folder is None:
         ap.error("give a brief folder or --prompt")
 
@@ -152,6 +159,23 @@ def main() -> None:
     comfy = None if args.no_gen else ComfyClient()
     out = ROOT / "runs" / folder.name
     watch = WatchConfig(port=args.port, pace=args.pace) if args.watch else None
+    if args.freehand:
+        from poster_agent.freehand import make_poster_freehand
+        fres = make_poster_freehand(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
+                                    max_turns=args.max_turns, watch=watch, name=folder.name)
+        for g in fres.generated:
+            print(f"generated {g.kind}: {g.model} seed={g.seed} {g.seconds:.0f}s cached={g.cached} -> {g.path}")
+        for n in fres.notes:
+            print("NOTE:", n)
+        print("tool calls:", fres.tool_calls)
+        print("RESULT:", "PASSED" if fres.passed else "NOT PASSED", "->", fres.png)
+        for e in fres.checks.get("errors", []):
+            print("  ERROR:", e)
+        for w in fres.checks.get("warnings", []):
+            print("  WARN:", w)
+        if fres.final_summary:
+            print("designer:", fres.final_summary[:400])
+        return
     res = make_poster(brief, brand, inventory, default_llm(), out, comfy=comfy, examples=example_plans(args.examples),
                       name=folder.name, vlm=None if args.no_critic else default_vlm(args.critic), max_refine=args.rounds, watch=watch)
 

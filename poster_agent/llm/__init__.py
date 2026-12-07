@@ -3,6 +3,7 @@ from .cli_llm import CLIAgentLLM
 from .fallback import FallbackLLM
 from .gemini import GeminiLLM
 from .groq import GroqLLM
+from .ollama_agent import OllamaVisionLLM, ToolResult
 from .openai_vlm import OpenAICompatVLM
 from .scripted import ScriptedLLM
 
@@ -31,4 +32,4 @@ def _gemini_vlm() -> FallbackLLM:
                         GeminiLLM("gemini-3.6-flash", retries=1, timeout=90)])
 
 
-__all__ = ["OpenAICompatVLM", "default_vlm", "default_llm", "FallbackLLM", "LLM", "LLMError", "parse_json_object", "GeminiLLM", "GroqLLM", "ScriptedLLM", "CLIAgentLLM"]
+__all__ = ["OpenAICompatVLM", "OllamaVisionLLM", "ToolResult", "default_vlm", "default_llm", "FallbackLLM", "LLM", "LLMError", "parse_json_object", "GeminiLLM", "GroqLLM", "ScriptedLLM", "CLIAgentLLM"]

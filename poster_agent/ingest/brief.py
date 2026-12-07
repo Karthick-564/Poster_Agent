@@ -127,9 +127,12 @@ def extract_brief(text: str, llm: LLM, brand: str, fmt: str | None = None) -> tu
         return obj
 
     cleaned = prune(raw)
-    # a person without a verbatim name is unusable
+    # a person without a verbatim name is unusable; drop explicit nulls on list fields so schema defaults apply
+    for key in ("theme_lines", "contact_lines", "extra_lines", "partner_assets", "photo_assets"):
+        if cleaned.get(key) is None:
+            cleaned.pop(key, None)
     for key in ("speakers",):
-        cleaned[key] = [p for p in cleaned.get(key, []) if p.get("name")]
+        cleaned[key] = [p for p in (cleaned.get(key) or []) if isinstance(p, dict) and p.get("name")]
     if cleaned.get("chief_guest") and not cleaned["chief_guest"].get("name"):
         cleaned["chief_guest"] = None
     if not cleaned.get("event_title"):
