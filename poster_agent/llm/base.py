@@ -23,10 +23,15 @@ class LLM(Protocol):
         """Return one parsed JSON object. Raises LLMError after retries are exhausted."""
 
 
+def optional_env(name: str, default: str = "") -> str:
+    """Read an optional setting from the process env or the project's .env (never logged)."""
+    import os
+    return os.environ.get(name) or dotenv_values(ROOT / ".env").get(name) or default
+
+
 def env_value(name: str) -> str:
     """Read a secret from the process env or the project's .env (never logged)."""
-    import os
-    val = os.environ.get(name) or dotenv_values(ROOT / ".env").get(name) or ""
+    val = optional_env(name)
     if not val:
         raise LLMError(f"{name} is not set (add it to .env)")
     return val

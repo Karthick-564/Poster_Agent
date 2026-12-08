@@ -122,9 +122,11 @@ def main() -> None:
     ap.add_argument("--no-publish", action="store_true", help="do not copy the final image to outputs/ (evaluation and experiments)")
     ap.add_argument("--publish", action="store_true", help="copy the final image of an existing run folder (runs/<name>) to outputs/")
     ap.add_argument("--polish-only", action="store_true", help="polish an existing run folder (runs/<name>) without regenerating")
-    ap.add_argument("--freehand", action="store_true", help="Option 2: local VLM designs directly inside VectorCraft with no layout solver")
-    ap.add_argument("--max-turns", type=int, default=16, help="with --freehand: max tool-calling turns")
-    ap.add_argument("--vlm-model", default=None, help="with --freehand: override VLM_MODEL (e.g. qwen3-vl:32b-instruct-q4_K_M)")
+    ap.add_argument("--freehand", action="store_true", help="Option 2: multimodal LLM designs directly inside VectorCraft with no layout solver")
+    ap.add_argument("--max-turns", type=int, default=18, help="with --freehand: max tool-calling turns")
+    ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
+    ap.add_argument("--provider", choices=["auto", "tokenharbor", "ollama"], default="auto",
+                    help="with --freehand: agent provider (auto prefers Token Harbor when configured)")
     args = ap.parse_args()
 
     if args.prompt:
@@ -133,8 +135,8 @@ def main() -> None:
             text = Path(text[1:]).read_text(encoding="utf-8")
         extract_llm = None
         if args.freehand:
-            from poster_agent.llm import OllamaVisionLLM
-            extract_llm = OllamaVisionLLM(model=args.vlm_model)
+            from poster_agent.freehand import _pick_freehand_llm
+            extract_llm = _pick_freehand_llm(model=args.vlm_model, provider=args.provider)
         args.folder = brief_from_prompt(text, args.brand, args.fmt, args.name, llm=extract_llm)
     elif args.folder is None:
         ap.error("give a brief folder or --prompt")
@@ -162,7 +164,7 @@ def main() -> None:
     if args.freehand:
         from poster_agent.freehand import make_poster_freehand
         fres = make_poster_freehand(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
-                                    max_turns=args.max_turns, watch=watch, name=folder.name)
+                                    provider=args.provider, max_turns=args.max_turns, watch=watch, name=folder.name)
         for g in fres.generated:
             print(f"generated {g.kind}: {g.model} seed={g.seed} {g.seconds:.0f}s cached={g.cached} -> {g.path}")
         for n in fres.notes:
@@ -175,6 +177,10 @@ def main() -> None:
             print("  WARN:", w)
         if fres.final_summary:
             print("designer:", fres.final_summary[:400])
+        if fres.ok and not args.no_publish:
+            from poster_agent.outputs import publish
+            final = publish(out)
+            print("final image ->", final or f"not published to outputs/ (did not pass its checks; see {out})")
         return
     res = make_poster(brief, brand, inventory, default_llm(), out, comfy=comfy, examples=example_plans(args.examples),
                       name=folder.name, vlm=None if args.no_critic else default_vlm(args.critic), max_refine=args.rounds, watch=watch)

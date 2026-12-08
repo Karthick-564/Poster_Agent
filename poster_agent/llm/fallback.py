@@ -18,7 +18,7 @@ class FallbackLLM:
                       temperature: float = 0.2) -> dict:
         errors: list[str] = []
         for llm in self.chain:
-            if images and llm.name.startswith("groq"):
+            if images and (getattr(llm, "text_only", False) or llm.name.startswith("groq")):
                 continue  # text-only provider
             try:
                 out = llm.generate_json(system, user, images=images, temperature=temperature)

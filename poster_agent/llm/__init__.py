@@ -6,12 +6,15 @@ from .groq import GroqLLM
 from .ollama_agent import OllamaVisionLLM, ToolResult
 from .openai_vlm import OpenAICompatVLM
 from .scripted import ScriptedLLM
+from .tokenharbor import TokenHarborLLM
 
 
 def default_llm() -> FallbackLLM:
-    """A fresh tool-less CLI planner session per request (when PLANNER_CLI is set) -> Gemini 3.5 Flash -> Groq gpt-oss-120b ->
-    flash-latest. The free tiers overload often, so they are the fallback, not the main planner."""
-    chain = [CLIAgentLLM()] if CLIAgentLLM().available() else []
+    """Token Harbor (when TOKENHARBOR_API_KEY is set) -> fresh tool-less CLI planner (when PLANNER_CLI is set) -> Gemini 3.5 Flash ->
+    Groq gpt-oss-120b -> flash-latest."""
+    chain = [TokenHarborLLM()] if TokenHarborLLM().available() else []
+    if CLIAgentLLM().available():
+        chain.append(CLIAgentLLM())
     return FallbackLLM(chain + [GeminiLLM("gemini-3.5-flash", retries=2), GroqLLM(), GeminiLLM("gemini-flash-latest", retries=1)])
 
 
@@ -32,4 +35,4 @@ def _gemini_vlm() -> FallbackLLM:
                         GeminiLLM("gemini-3.6-flash", retries=1, timeout=90)])
 
 
-__all__ = ["OpenAICompatVLM", "OllamaVisionLLM", "ToolResult", "default_vlm", "default_llm", "FallbackLLM", "LLM", "LLMError", "parse_json_object", "GeminiLLM", "GroqLLM", "ScriptedLLM", "CLIAgentLLM"]
+__all__ = ["OpenAICompatVLM", "OllamaVisionLLM", "ToolResult", "default_vlm", "default_llm", "FallbackLLM", "LLM", "LLMError", "parse_json_object", "GeminiLLM", "GroqLLM", "TokenHarborLLM", "ScriptedLLM", "CLIAgentLLM"]

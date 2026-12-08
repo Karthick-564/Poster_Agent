@@ -129,6 +129,7 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
         "layers": [
             {
                 "children": [
+                    {"id": 0, "kind": "Image", "name": "bg_art", "bounds": {"x": 0, "y": 0, "width": 1080, "height": 1920}},
                     {"id": 1, "kind": "Image", "name": "logo", "bounds": {"x": 40, "y": 40, "width": 160, "height": 120}},
                     {"id": 2, "kind": "Type", "name": "title", "fill": "#ffffff", "size": 64,
                      "bounds": {"x": 60, "y": 240, "width": 800, "height": 90}},

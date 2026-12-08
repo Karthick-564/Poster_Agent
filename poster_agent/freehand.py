@@ -31,6 +31,7 @@ from poster_agent.ingest import Brief, InventoryItem
 from poster_agent.layout.base import resolve_color
 from poster_agent.layout.qr import qr_svg
 from poster_agent.llm.ollama_agent import OllamaVisionLLM, ToolResult
+from poster_agent.llm.tokenharbor import TokenHarborLLM
 from poster_agent.spec import AssetKind, AssetRef, Box, CanvasSpec
 from poster_agent.spec.brand import BrandProfile
 from poster_agent.spec.formats import MM_TO_PT
@@ -104,33 +105,33 @@ HARD GUARDRAILS
    If `solid_field` is true (e.g. a navy square/rectangle artwork), place it directly without wrapping it in a contrasting box;
    if placed on a gradient or photo, match a solid header band behind it or pick a light/clean area.
 3. FORBIDDEN GROUNDS: Never use palette colors listed in `forbidden_grounds` as a full background or large fill (accents/rules/small pills are fine).
-4. LEGIBILITY & MARGINS: Keep all text inside `safe_box`, with WCAG contrast >= 3.0 for large display text (>= 24pt) and >= 4.5 for body text.
-   If `background_art` is provided, place text inside its `calm_rectangles` and AWAY from `subject_center_pt` (never place headlines or
-   taglines across a bright glowing focal graphic — leave the artwork unobstructed and put your typography block in the calm zone, or
-   place a dark translucent panel behind the text). Never overlap text boxes.
+4. LEGIBILITY, LOGO CLEARANCE & MARGINS: Keep all text inside `safe_box`, with WCAG contrast >= 3.0 for large display text (>= 24pt) and >= 4.5 for body text.
+   NEVER place any text, QR code, or cutout inside the logo's bounding box + `clear_space_pt` margin around it (start headlines cleanly below `logo_y + logo_h + clear_space_pt`, or well to the right of a compact top-left logo).
+   If `background_art` is provided, Step 1 MUST place `background_art.path` full-bleed at `[0, 0, width_pt, height_pt]` and NEVER cover it with an opaque full-canvas rectangle; keep text inside `calm_rectangles` and away from `subject_center_pt` (or add a translucent dark/light panel or gradient scrim behind text). Never overlap text with other text, QR codes, or cutouts.
 5. EDIT EXISTING OBJECTS — NEVER DUPLICATE: Every created object has an `id`. When fixing contrast, position, or style after
    `check_and_preview()`, NEVER call `text.create` or `file.place` again at the same spot (that stacks duplicates!). Instead, call
    `vc_command` with `text.setStyle` (`{"ids": [id], "fill": "#ffffff"}`), `object.move` (`{"ids": [id], "dx": 0, "dy": 200}`), or
-   `object.delete` (`{"ids": [id]}`).
-6. VISUAL DESIGN FREEDOM: You are encouraged to design boldly — asymmetric or clean editorial layouts, two-tone / accent headlines,
-   keyline frames, subtle geometric dividers, translucent cards or gradient scrims over art, footer bars, and QR blocks. Make the
-   event title clearly the dominant hero (never let a year like "2026" dwarf the real event title!).
+   `edit.clear` (`{"ids": [id]}`). Always use `text_nodes` bounds from `check_and_preview()` when adjusting positions. Always use raw characters like `&` (never HTML entities like `&amp;`).
+6. VISUAL DESIGN FREEDOM: Design like a studio creative director — bold asymmetric or balanced editorial layouts, two-tone / accent headlines,
+   keyline frames, subtle geometric dividers, translucent cards or gradient scrims over art, clean footer bars, and QR codes on a clean light pad. Make the real event title clearly the dominant hero (never let a standalone year like "2026" dwarf the real event name!).
+7. FINISH ONCE PASSED: Keep refining and calling `check_and_preview()` until `"passed"` is `true` and the rendered PNG looks balanced and clean. As soon as `"passed"` is `true` and no visual defects remain in the PNG, STOP calling tools and reply immediately with a brief final summary.
 
 VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt; y=0 is top)
-- `vc_batch` chains steps with `$N.id` or `$N.ids.0` (0-based index inside that batch):
-  * Solid/gradient rect: `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 1920, "fill": "#1e2842", "stroke": "none", "name": "bg"}}`
-  * Gradient fill object: `{"gradient": {"kind": "linear", "start": [0, 0], "end": [0, 400], "stops": [{"offset": 0.0, "color": "#1e2842", "opacity": 1.0}, {"offset": 1.0, "color": "#1e2842", "opacity": 0.0}]}}`
+- `vc_batch` chains steps with `$N.id` or `$N.ids.0` (0-based index inside that batch). Inside `vc_batch`, use step ids `"draw_shape"`, `"draw_path"`, `"apply_effect"`, `"file.place"`, `"text.create"`, `"object.setProps"` (never `"vc_draw_shape"`/`"vc_draw_path"`):
+  * Solid rect: `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 1920, "fill": "#1e2842", "stroke": "none", "name": "bg"}}`
+  * Gradient fill (wrap inside `{"gradient": ...}`): `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 400, "fill": {"gradient": {"kind": "linear", "start": [0, 0], "end": [0, 400], "stops": [{"offset": 0.0, "color": "#1e2842", "opacity": 1.0}, {"offset": 1.0, "color": "#1e2842", "opacity": 0.0}]}}, "stroke": "none", "name": "scrim"}}`
   * Place image/logo/SVG: `{"id": "file.place", "params": {"path": "<abs path>", "rect": [x, y, w, h]}}` followed by `{"id": "object.setProps", "params": {"ids": ["$0.ids.0"], "name": "logo"}}`
-  * Text (use `text.create` for exact font family + weight style): `{"id": "text.create", "params": {"x": 60, "y": 320, "text": "TITLE", "font": "Montserrat", "style": "ExtraBold", "size": 96, "color": "#ffffff", "justify": "left", "area": {"width": 960, "height": 240, "fit": "autoHeight"}}}`
-  * Circular crop mask: place image -> `shape.ellipse` (same box) -> `object.clippingMask.make` with `ids: ["$0.ids.0", "$1.id"]`.
-- Keep your internal reasoning VERY concise (under 150 words per turn) and work step by step:
-  1. Turn 1: Place background art/ground + decorative shapes/frame + institution logo (`vc_batch`).
-  2. Turn 2: Call `fit_text` / `measure_text` for your headline and body blocks.
-  3. Turn 3: Place all text blocks and any QR/cutout assets (`vc_batch`).
-  4. Turn 4+: Call `check_and_preview()` to inspect the rendered PNG and fix any reported or visual issues.
-- After building your first complete draft, call `check_and_preview()`. You will receive measured checks AND see the rendered PNG.
-- Fix any reported issues (overflow, missing brief words, margin/logo violations, low contrast, visual imbalance) and call `check_and_preview()`
-  again until checks pass and the poster looks genuinely print-ready. Then reply with a brief final summary."""
+  * Text (`text.create` accepts ONLY `{x, y, text, font, style, size, color, justify, area}` — NEVER pass `name`, `tracking`, or `leading` inside `text.create`!):
+    `{"id": "text.create", "params": {"x": 60, "y": 320, "text": "LINE ONE\nLINE TWO", "font": "Montserrat", "style": "ExtraBold", "size": 96, "color": "#ffffff", "justify": "left", "area": {"width": 960, "height": 240, "fit": "autoHeight"}}}`
+  * Styled sub-ranges / leading / tracking (optional step in `vc_batch` right after `text.create`, where `$N.id` is that text object):
+    `{"id": "text.setStyle", "params": {"ids": ["$N.id"], "leading": 106, "tracking": 40}}` (or pass `"start": byte_from, "end": byte_to, "fill": "#85cebd"` to tint one line/word in a multi-line block with zero bbox overlap!)
+  * When stacking separate headline `text.create` boxes vertically, space `y` by at least `1.25 * size` so glyph boxes never touch.
+  * Delete wrong objects: `vc_command("edit.clear", {"ids": [id]})`.
+  * Circular crop mask: place image -> `draw_shape` (`shape: "ellipse"`, same box) -> `object.clippingMask.make` with `ids: ["$0.ids.0", "$1.id"]`.
+- Keep your internal reasoning VERY concise (under 120 words per turn) and move fast:
+  1. Turn 1: Measure ALL text blocks in parallel (`fit_text` + `measure_text`) AND inspect sizes.
+  2. Turn 2: Build the full poster in 1–2 `vc_batch` calls (background, shapes/scrims, logo, text blocks, QR/cutouts).
+  3. Turn 3+: Call `check_and_preview()` to inspect the rendered PNG and fix any reported or visual issues (`edit.clear` / `object.move` / `text.setStyle`), then call `check_and_preview()` again until `"passed": true`."""
 
 
 TOOLS: list[dict[str, Any]] = [
@@ -221,7 +222,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "vc_command",
-            "description": "Run one VectorCraft command (e.g. text.create, text.setStyle, file.place, paint.setFill, object.setProps, object.move, object.delete, object.group, object.clippingMask.make).",
+            "description": "Run one VectorCraft command (e.g. text.create, text.setStyle, file.place, paint.setFill, object.setProps, object.move, edit.clear, object.group, object.clippingMask.make).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -403,7 +404,7 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
             if area > 0.04 * min(ba.w * ba.h, bc.w * bc.h):
                 overlaps.append(f"id={a.get('id')} & id={c.get('id')} ({area:.0f}pt²)")
     if overlaps:
-        errors.append(f"text overlap (delete duplicates with object.delete or move with object.move): {overlaps[:4]}")
+        errors.append(f"text overlap (delete duplicates with edit.clear or move with object.move): {overlaps[:4]}")
 
     # 3. Contrast under text
     low_contrast = []
@@ -448,11 +449,12 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     if missing_ocr:
         warnings.append(f"OCR did not clearly read: {missing_ocr[:4]}")
 
-    # 5. Logo check (presence, clear space from canvas edge, max width/height)
+    # 5. Logo check (presence, clear space from canvas edge & other foreground elements, max width/height)
     clear_pt = brand.logo_rules.clear_space_mm * MM_TO_PT
     logo_nodes = [n for n in nodes if "logo" in (n.get("name") or "").lower() and n.get("kind") in ("Image", "Group")]
     if not logo_nodes:
         logo_nodes = [n for n in nodes if n.get("kind") == "Image" and any(v.file.split("/")[-1] in str(n.get("path", "")) for v in brand.logos.values())]
+    logo_ids = {n.get("id") for n in logo_nodes}
     if not logo_nodes:
         errors.append("institution logo is missing (or not named 'logo')")
     else:
@@ -464,6 +466,37 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
                 errors.append(f"logo width {lb.w / canvas.width * 100:.1f}% exceeds max {brand.logo_rules.max_width_pct:g}%")
             if lb.h / canvas.height * 100 > brand.logo_rules.max_height_pct + 0.5:
                 errors.append(f"logo height {lb.h / canvas.height * 100:.1f}% exceeds max {brand.logo_rules.max_height_pct:g}%")
+            logo_clear = Box(x=lb.x - clear_pt, y=lb.y - clear_pt, w=lb.w + 2 * clear_pt, h=lb.h + 2 * clear_pt)
+            for n in type_nodes:
+                nb = _box_of(n)
+                if nb and nb.intersection_area(logo_clear) > 1.0:
+                    errors.append(f"logo clear-space violation ({clear_pt:.0f}pt): text id={n.get('id')} overlaps logo zone (move text below y={lb.bottom + clear_pt:.0f})")
+                    break
+
+    # 6. Non-background image / QR overlap & generated-background placement checks
+    placed_images = [n for n in nodes if n.get("kind") == "Image" and n.get("visible") is not False and _box_of(n) is not None]
+    if has_bg_art:
+        has_full_bg = any(_box_of(n).w >= canvas.width * 0.85 and _box_of(n).h >= canvas.height * 0.85 for n in placed_images)
+        if not has_full_bg:
+            errors.append(f"background_art was generated but no full-bleed background image [0, 0, {canvas.width:.0f}, {canvas.height:.0f}] is placed")
+
+    qr_or_cutout_nodes = [
+        n for n in nodes
+        if n.get("id") not in logo_ids
+        and n.get("visible") is not False
+        and _box_of(n) is not None
+        and (
+            (n.get("kind") == "Image" and _box_of(n).w * _box_of(n).h < 0.55 * canvas.width * canvas.height)
+            or (n.get("kind") == "Group" and "qr" in (n.get("name") or "").lower())
+        )
+    ]
+    for q in qr_or_cutout_nodes:
+        qb = _box_of(q)
+        for tn in type_nodes:
+            tb = _box_of(tn)
+            if tb and qb.intersection_area(tb) > 0.03 * min(qb.w * qb.h, tb.w * tb.h):
+                errors.append(f"text overlaps foreground graphic/QR: text id={tn.get('id')} & graphic id={q.get('id')}")
+                break
 
     # 6. Emptiness (informative warning on generated art, error only on plain ground)
     emp = measure_emptiness(img, scale)
@@ -485,6 +518,16 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     }
 
 
+def _pick_freehand_llm(model: str | None = None, provider: str = "auto"):
+    """Use Token Harbor (e.g. deepseek-v4.1-flash:free) when configured, else local Ollama VLM."""
+    if provider == "ollama" or (model and any(tag in model.lower() for tag in ("qwen", "lfm", "ollama"))):
+        return OllamaVisionLLM(model=model)
+    th = TokenHarborLLM(model=model)
+    if provider == "tokenharbor" or th.available():
+        return th
+    return OllamaVisionLLM(model=model)
+
+
 async def make_poster_freehand_async(
     brief: Brief,
     brand: BrandProfile,
@@ -493,19 +536,20 @@ async def make_poster_freehand_async(
     *,
     comfy: ComfyClient | None = None,
     model: str | None = None,
-    max_turns: int = 16,
+    provider: str = "auto",
+    max_turns: int = 18,
     watch: WatchConfig | None = None,
     name: str = "poster",
 ) -> FreehandResult:
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
-    llm = OllamaVisionLLM(model=model)
+    llm = _pick_freehand_llm(model=model, provider=provider)
     fmt = brief.format or "story"
     canvas = CanvasSpec.from_format(fmt, brand.safe_margin_pct)
     notes: list[str] = []
     generated: list[GenInfo] = []
 
-    # ---- Phase 1: Art & asset prep decisions via local 32B VLM ---------------------------------------------
+    # ---- Phase 1: Art & asset prep decisions via multimodal LLM --------------------------------------------
     asset_plan = _AssetPlan()
     if comfy is not None or inventory:
         prep_prompt = json.dumps({
@@ -525,7 +569,8 @@ async def make_poster_freehand_async(
         except Exception as e:
             notes.append(f"art plan skipped ({str(e)[:140]}); continuing without generated art")
         finally:
-            llm.unload()
+            if hasattr(llm, "unload"):
+                llm.unload()
 
     # ---- Phase 2: ComfyUI generation & local photo prep ---------------------------------------------------
     ready_assets: dict[str, dict[str, Any]] = {}
@@ -721,6 +766,8 @@ async def make_poster_freehand_async(
         "model": llm.name,
         "ok": result.ok,
         "passed": result.passed,
+        "reviewed": bool(counts.get("check_and_preview")),
+        "best_round": 0,
         "generated": [g.__dict__ for g in generated],
         "tool_calls": counts,
         "notes": notes,
