@@ -85,6 +85,7 @@ class AssetKind(StrEnum):
     photo = "photo"
     headshot = "headshot"
     texture = "texture"
+    background = "background"
     generated_background = "generated_background"
     generated_hero = "generated_hero"
     icon = "icon"

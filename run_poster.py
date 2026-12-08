@@ -127,6 +127,7 @@ def main() -> None:
     ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
     ap.add_argument("--provider", choices=["auto", "tokenharbor", "ollama"], default="auto",
                     help="with --freehand: agent provider (auto prefers Token Harbor when configured)")
+    ap.add_argument("--seed", type=int, default=None, help="with --freehand: optional seed for creative direction sampling")
     args = ap.parse_args()
 
     if args.prompt:
@@ -164,7 +165,7 @@ def main() -> None:
     if args.freehand:
         from poster_agent.freehand import make_poster_freehand
         fres = make_poster_freehand(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
-                                    provider=args.provider, max_turns=args.max_turns, watch=watch, name=folder.name)
+                                    provider=args.provider, max_turns=args.max_turns, seed=args.seed, watch=watch, name=folder.name)
         for g in fres.generated:
             print(f"generated {g.kind}: {g.model} seed={g.seed} {g.seconds:.0f}s cached={g.cached} -> {g.path}")
         for n in fres.notes:

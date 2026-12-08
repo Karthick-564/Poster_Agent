@@ -7,10 +7,10 @@ from pathlib import Path
 
 from PIL import Image
 
-from poster_agent.freehand import TOOLS, _brief_urls, _evaluate_render
-from poster_agent.ingest import Brief
+from poster_agent.freehand import TOOLS, _brief_urls, _evaluate_render, _sample_creative_directions, _suggested_icons
+from poster_agent.ingest import Brief, scan_assets
 from poster_agent.llm.ollama_agent import OllamaVisionLLM, ToolResult
-from poster_agent.spec import CanvasSpec
+from poster_agent.spec import AssetKind, CanvasSpec
 from poster_agent.spec.brand import load_brand
 
 
@@ -139,3 +139,26 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
     }
     res = _evaluate_render(png, svg, brief, brand, canvas, info, has_bg_art=True)
     assert res["passed"], res["errors"]
+
+
+def test_scan_assets_recognizes_bg_prefix(tmp_path):
+    bg = tmp_path / "bg__track_sunset.png"
+    Image.new("RGB", (800, 1200), (15, 25, 45)).save(bg)
+    inv = scan_assets(tmp_path)
+    assert inv["bg_track_sunset"].kind == AssetKind.background
+    assert inv["bg_track_sunset"].warnings == []
+
+
+def test_creative_directions_and_suggested_icons():
+    seed1, opts1 = _sample_creative_directions(seed=42)
+    seed2, opts2 = _sample_creative_directions(seed=42)
+    assert seed1 == seed2 == 42
+    assert opts1 == opts2 and len(opts1) == 3
+    assert len({o["archetype"]["id"] for o in opts1}) == 3
+    assert len({o["hero_motif"]["id"] for o in opts1}) == 3
+
+    b = Brief(brand="kct", event_title="SPORTS MEET", extra_lines=["ATHLETICS", "FOOTBALL"])
+    icons = _suggested_icons(b)
+    assert Path(icons["ATHLETICS"]).name == "timer.svg"
+    assert Path(icons["FOOTBALL"]).name == "goal.svg"
+    assert Path(icons["date"]).exists()

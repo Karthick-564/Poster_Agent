@@ -18,6 +18,7 @@ KIND_PREFIXES = {
     "guest": AssetKind.headshot, "speaker": AssetKind.headshot, "headshot": AssetKind.headshot,
     "partner": AssetKind.partner_logo, "sponsor": AssetKind.partner_logo,
     "photo": AssetKind.photo, "event": AssetKind.photo, "texture": AssetKind.texture,
+    "bg": AssetKind.background, "backdrop": AssetKind.background, "background": AssetKind.background,
 }
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MIN_SIDE_PX = 600  # below this a photo will look soft at poster size; reported as a warning
@@ -53,7 +54,7 @@ def scan_assets(folder: Path) -> dict[str, InventoryItem]:
         with Image.open(f) as im:
             w, h = im.size
         warnings = []
-        if kind in (AssetKind.headshot, AssetKind.photo) and min(w, h) < MIN_SIDE_PX:
+        if kind in (AssetKind.headshot, AssetKind.photo, AssetKind.background) and min(w, h) < MIN_SIDE_PX:
             warnings.append(f"low resolution {w}x{h} (< {MIN_SIDE_PX}px on the short side)")
         aid = _slug(f.stem)
         try:

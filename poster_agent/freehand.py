@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import random
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +30,7 @@ from poster_agent.checks.emptiness import measure_emptiness
 from poster_agent.compile.vc_client import ROOT, VectorCraftError, VectorCraftSession, WatchConfig
 from poster_agent.ingest import Brief, InventoryItem
 from poster_agent.layout.base import resolve_color
+from poster_agent.layout.icons import choose_icon
 from poster_agent.layout.qr import qr_svg
 from poster_agent.llm.ollama_agent import OllamaVisionLLM, ToolResult
 from poster_agent.llm.tokenharbor import TokenHarborLLM
@@ -75,7 +77,7 @@ ASSET_SYSTEM = """You are the art director of an institutional event-poster desi
 Decide whether this event poster needs generated imagery (and/or framing/matting of supplied photos) BEFORE layout begins.
 
 Rules:
-- Keep `background_art` null if a clean solid/gradient/vector composition suits the brief better (or if no generation is requested).
+- Keep `background_art` null if a supplied `background` (`bg__*`) already appears in `asset_inventory`, or if a clean solid/gradient/vector composition suits the brief better (or if no generation is requested).
 - If `background_art` is used: imagery only (objects, architecture, atmosphere, lighting). NEVER mention text, letters, typography,
   words, logos, brands, people, faces or students, and never use quotation marks or apostrophes.
 - Specify `composition` with clear calm space where poster typography will sit later (e.g. "focal hardware in the upper center,
@@ -93,45 +95,152 @@ Return one JSON object:
 }"""
 
 
-DESIGNER_SYSTEM = """You are a senior graphic designer creating an institutional event poster directly inside VectorCraft.
-There is NO automatic layout engine: YOU control the entire visual composition, typography, layering, shapes, gradients, and spacing.
+def _logo_plate_hex(path: Path) -> str | None:
+    """Detect solid opaque corner colour (#rrggbb) of a brand logo image, or None if transparent."""
+    try:
+        with Image.open(path) as im:
+            rgba = im.convert("RGBA")
+            w, h = rgba.size
+            pts = [rgba.getpixel((0, 0)), rgba.getpixel((w - 1, 0)),
+                   rgba.getpixel((0, h - 1)), rgba.getpixel((w - 1, h - 1))]
+            if min(p[3] for p in pts) < 230:
+                return None
+            r = round(sum(p[0] for p in pts) / 4)
+            g = round(sum(p[1] for p in pts) / 4)
+            b = round(sum(p[2] for p in pts) / 4)
+            return f"#{r:02x}{g:02x}{b:02x}"
+    except Exception:
+        return None
+
+
+_COMPOSITION_ARCHETYPES: list[dict[str, str]] = [
+    {"id": "gallery_inset_frame", "summary": "Full-bleed art/texture fills the outer canvas; a crisp elevated white/ivory inset card (#f8fafc, stylize.dropShadow) floats inside with generous margin so art frames all 4 edges."},
+    {"id": "airy_white_bottom_fade", "summary": "Crisp #ffffff/#f7fafc upper canvas with bold dominant display type and thin rules; photo/backdrop placed in the lower half with a tall linear #ffffff fade gradient covering its seam."},
+    {"id": "split_curved_sheet", "summary": "Rich dark #1e2942 top hero zone carrying the blended logo and display title, meeting a tall rounded light sheet (radius 36, #ffffff) below with icon-badged highlights and dark footer band."},
+    {"id": "duotone_wash_cutout", "summary": "Monotone or two-tone brand gradient wash (opacity 0.60-0.82) tinting full-bleed art + luminous radial glow, crisp hero cutout/subject, reversed accent hook bar, and stacked display title."},
+    {"id": "editorial_plaque_crest", "summary": "Light gallery paper (#f4f8fb) anchored by an elevated solid #1e2942 hero plaque (stylize.dropShadow) housing the logo cleanly, tracked uppercase kickers, and structured lower columns/strip."},
+]
+
+_HERO_MOTIFS: list[dict[str, str]] = [
+    {"id": "ghost_outline_layer", "summary": "Giant low-opacity stroked watermark year or short key word (fill: none, opacity: 24) layered behind a solid/gradient dominant event headline."},
+    {"id": "ribbon_hook_bar", "summary": "Dominant headline paired with a high-contrast solid reversed accent ribbon pill/strip carrying the hook, tagline, or key date."},
+    {"id": "diagonal_gradient_caps", "summary": "Tall condensed or bold display headline filled with a multi-stop diagonal linear gradient + soft dropShadow, anchored by thin horizontal rules."},
+    {"id": "tracked_kicker_rules", "summary": "Wide-tracked Light uppercase eyebrow (tracking: 280) flanked by gradient hairline rules over an oversized warm-gold/teal display title."},
+    {"id": "pill_and_split_axis", "summary": "Asymmetric 2-column grid anchored by a crisp 6pt vertical color accent bar, compact rounded pill tags, and clean tabular details."},
+]
+
+_COLOR_HARMONIES: list[dict[str, Any]] = [
+    {"id": "deep_teal_cyan", "note": "Midnight navy #1e2842, cerulean #0e7490, luminous mint #85cebd, pale ice #f3f7fa"},
+    {"id": "marigold_festive", "note": "Velvet navy #1e2842, warm marigold #d99b26, champagne cream #fdf6e7, mint #85cebd highlight"},
+    {"id": "emerald_botanical", "note": "Deep forest teal #134e4a, fresh emerald #0d9488, mint #85cebd, crisp botanical white #f5fbf8"},
+    {"id": "coral_energetic", "note": "Slate navy #1e2842, energetic coral #e84855 / #ea580c accents, crisp white #ffffff, mist tint #f4f7fb"},
+    {"id": "industrial_amber", "note": "Deep charcoal navy #1c2434, brushed amber gold #eab308 / #d99b26 highlights, clean light steel #f8fafc"},
+]
+
+
+def _sample_creative_directions(seed: int | None = None) -> tuple[int, list[dict[str, Any]]]:
+    """Sample 3 contrasting studio direction candidates to break model mode-collapse."""
+    used_seed = random.SystemRandom().randrange(1, 2**31 - 1) if seed is None else int(seed)
+    rng = random.Random(used_seed)
+    archs = rng.sample(_COMPOSITION_ARCHETYPES, 3)
+    motifs = rng.sample(_HERO_MOTIFS, 3)
+    colors = rng.sample(_COLOR_HARMONIES, 3)
+    options = [
+        {"option": i + 1, "archetype": archs[i], "hero_motif": motifs[i], "color_harmony": colors[i]}
+        for i in range(3)
+    ]
+    return used_seed, options
+
+
+def _available_icons() -> dict[str, Path]:
+    icons_dir = ROOT / "brands" / "icons"
+    if not icons_dir.exists():
+        return {}
+    return {p.stem: p.resolve() for p in sorted(icons_dir.glob("*.svg"))}
+
+
+def _suggested_icons(brief: Brief) -> dict[str, str]:
+    """Match brief feature lines and standard metadata cues to real SVG icons in brands/icons/."""
+    avail = _available_icons()
+    if not avail:
+        return {}
+    out: dict[str, str] = {}
+    for label in list(brief.extra_lines) + list(brief.theme_lines):
+        key = label.strip()
+        if key:
+            out[key] = str(avail[choose_icon(key, None, set(avail))])
+    for cue in ("date", "time", "venue"):
+        if cue in avail:
+            out[cue] = str(avail[cue])
+        else:
+            out[cue] = str(avail[choose_icon(cue, None, set(avail))])
+    return out
+
+
+CONCEPT_SYSTEM = """You are a creative director pitching ONE bold, distinctive visual concept before layout execution begins.
+Three contrasting `creative_options` are supplied from the studio dice so different posters never look identical.
+Pick the option that best amplifies the brief (or boldly adapt one of its parts) while honoring `brand.forbidden_grounds` and asset availability:
+- Never repeat the generic "dark top header + bottom translucent card" when `gallery_inset_frame`, `airy_white_bottom_fade`, `split_curved_sheet`, or `editorial_plaque_crest` makes a fresher poster!
+- Return ONE JSON object:
+{
+  "chosen_archetype": str,
+  "chosen_motif": str,
+  "concept_name": str,
+  "ground_style": "light_white | dark_navy | full_art_fade | inset_card | duotone_wash",
+  "palette_hexes": ["#ground", "#dominant_type", "#accent_1", "#accent_2"],
+  "logo_strategy": "header_fade_plate_hex | white_header_strip | elevated_plaque",
+  "hero_treatment": str,
+  "blending_plan": str,
+  "pitch": str
+}"""
+
+
+DESIGNER_SYSTEM = """You are a senior studio graphic designer creating an award-worthy institutional event poster directly inside VectorCraft.
+Follow the chosen `design_direction` concept boldly — make every poster look custom-crafted, NEVER flat uniform stacked lines on a raw photo!
+
+CRAFT & STUDIO QUALITY RULES (make every poster look custom-designed by a human studio, NEVER flat blocks on a raw photo):
+1. LOGO SEAMLESS INTEGRATION (CRITICAL — zero pasted-sticker seams):
+   - Brand logos in `brand.logos` carry `solid_field: true` and `plate_hex` (e.g. `#1e2942`, dark navy box!). NEVER drop a dark navy logo box directly onto a bright photo, gradient, or darker sky (`#050a18`) where its rectangular border sticks out!
+   - Either: (a) Draw a **full-width top header band filled with a vertical linear gradient starting SOLID `plate_hex` (`#1e2942`, `opacity: 1.0` across `offset 0.0..0.65` behind the whole logo) fading smoothly to `opacity: 0.0` at `offset 1.0`** — so the logo vanishes seamlessly into the band AND the band melts seamlessly into the art! Prefer `rectangle` (`3.08:1`) in this band.
+   - Or: (b) Use a crisp `#ffffff` / pale `#f4f8fb` poster or inset white editorial card (`stylize.dropShadow`) where the official institutional logo sits cleanly as a deliberate plaque/crest (with `stylize.dropShadow` optional ONLY on a framing rect behind it, never directly on the logo).
+2. BLENDING, FADING & ATMOSPHERIC DEPTH (never hard edges between art and ground):
+   - When using a `background_art` backdrop or photo:
+     * **Light / Editorial Fade (`Swagatham` / `AI in Agriculture` style):** Place art in the lower or side canvas over `#ffffff`/`#f3f7fa`, then cover its top/side edge with a tall **linear fade scrim matching the ground** (`opacity 1.0 -> 0.0`) so photo and white paper melt together seamlessly.
+     * **Gallery Inset Frame (`Electric Conclave` style):** Place rich texture/art full-bleed `[0,0,w,h]`, draw a dark tint or border frame, and float an inset `#ffffff` (or `#f8fafc`) card with `stylize.dropShadow` (`blur: 18, opacity: 35`) for crisp typography while the art frames all 4 edges!
+     * **Atmospheric Tinted Canvas (`Technology Day` / Cultural style):** Place dark/dusk art full-bleed, layer subtle **radial ambient glow ellipses** (`kind: "radial"`, `#85cebd` or `#2bb3c0` at `opacity: 0.25 -> 0.0`), and wash busy zones gently with translucent gradients (`opacity 0.0 -> 0.78`) — avoid clunky heavy rounded black boxes with thick bars when an open atmospheric fade or floating frosted panel looks cleaner!
+3. RICH HARMONIOUS COLOR BEYOND TWO FLAT HEXES:
+   - Anchor in `brand.palette` (`#1e2842`, `#85cebd`, `#705355`, `#ffffff`), and expand tastefully with harmonious tonal gradients & theme hues (deep midnight `#10182b`, sapphire `#0e4d7a`, vibrant cyan-teal `#0d8fa6` / `#2ec4b6`, pale mist `#f3f7fa`, warm gold `#d99b26` for cultural/celebration highlights). Honor `forbidden_grounds` (never use brand accent `#85cebd` as a full background).
+4. EXPRESSIVE STUDIO TYPOGRAPHY (NEVER uniform flat stacked text lines):
+   - **Hero Gradient Type:** Paint hero display titles with `paint.setFill` linear/diagonal gradient (e.g. `#ffffff -> #a7f3d0 -> #38bdf8` on dark grounds, or `#1e2842 -> #0e7490 -> #2bb3c0` on light grounds) + subtle `stylize.dropShadow` when over art!
+   - **Layered Display Depth:** Combine contrasting typographic voices: wide-tracked `Light` uppercase eyebrow (`tracking: 240`) flanked by thin hairline rules, huge condensed or bold display hero (`Barlow Condensed Bold` or `Montserrat ExtraBold`), an optional **giant stroked/ghost watermark year or motif (`fill: "none"`, `stroke: "#85cebd"`, `opacity: 0.22`) layered behind the solid hero**, and a **reversed solid accent ribbon bar** for the key hook/subtitle/CTA!
 
 HARD GUARDRAILS
-1. VERBATIM COPY: Every printed word MUST come from BRIEF (exact words; you may change letter case). Never invent taglines,
-   dates, prices, or extra copy. Every field in BRIEF (title, organizer, tagline, theme/extra lines, date, time, venue,
-   speakers, cta, contact_lines) MUST appear on the poster. Short structural headers like DATE / VENUE / HIGHLIGHTS are allowed.
-2. INSTITUTION LOGO: Place the brand's logo file (`file.place`) unaltered inside the canvas safe margins with at least
-   `clear_space_pt` clearance around it (from canvas edges and all other elements). Do NOT exceed `max_width_pct` or `max_height_pct`.
-   If `solid_field` is true (e.g. a navy square/rectangle artwork), place it directly without wrapping it in a contrasting box;
-   if placed on a gradient or photo, match a solid header band behind it or pick a light/clean area.
-3. FORBIDDEN GROUNDS: Never use palette colors listed in `forbidden_grounds` as a full background or large fill (accents/rules/small pills are fine).
-4. LEGIBILITY, LOGO CLEARANCE & MARGINS: Keep all text inside `safe_box`, with WCAG contrast >= 3.0 for large display text (>= 24pt) and >= 4.5 for body text.
-   NEVER place any text, QR code, or cutout inside the logo's bounding box + `clear_space_pt` margin around it (start headlines cleanly below `logo_y + logo_h + clear_space_pt`, or well to the right of a compact top-left logo).
-   If `background_art` is provided, Step 1 MUST place `background_art.path` full-bleed at `[0, 0, width_pt, height_pt]` and NEVER cover it with an opaque full-canvas rectangle; keep text inside `calm_rectangles` and away from `subject_center_pt` (or add a translucent dark/light panel or gradient scrim behind text). Never overlap text with other text, QR codes, or cutouts.
-5. EDIT EXISTING OBJECTS — NEVER DUPLICATE: Every created object has an `id`. When fixing contrast, position, or style after
-   `check_and_preview()`, NEVER call `text.create` or `file.place` again at the same spot (that stacks duplicates!). Instead, call
-   `vc_command` with `text.setStyle` (`{"ids": [id], "fill": "#ffffff"}`), `object.move` (`{"ids": [id], "dx": 0, "dy": 200}`), or
-   `edit.clear` (`{"ids": [id]}`). Always use `text_nodes` bounds from `check_and_preview()` when adjusting positions. Always use raw characters like `&` (never HTML entities like `&amp;`).
-6. VISUAL DESIGN FREEDOM: Design like a studio creative director — bold asymmetric or balanced editorial layouts, two-tone / accent headlines,
-   keyline frames, subtle geometric dividers, translucent cards or gradient scrims over art, clean footer bars, and QR codes on a clean light pad. Make the real event title clearly the dominant hero (never let a standalone year like "2026" dwarf the real event name!).
-7. FINISH ONCE PASSED: Keep refining and calling `check_and_preview()` until `"passed"` is `true` and the rendered PNG looks balanced and clean. As soon as `"passed"` is `true` and no visual defects remain in the PNG, STOP calling tools and reply immediately with a brief final summary.
+1. VERBATIM COPY: Every printed word MUST come from BRIEF (exact words; you may change letter case). Never invent taglines, venue/college names not in BRIEF, dates, prices, or extra copy. Every field in BRIEF MUST appear on the poster. Short structural labels (`DATE`, `TIME`, `VENUE`, `HIGHLIGHTS`, `CHIEF GUEST`, `SCAN TO REGISTER`) are allowed.
+2. INSTITUTION LOGO: Place unaltered inside `safe_box` with >= `clear_space_pt` margin from edges and other text/graphics. Follow `max_width_pct` and `max_height_pct`.
+3. LEGIBILITY & NO OVERLAP: All text inside `safe_box`, WCAG contrast >= 3.0 display (>= 24pt), >= 4.5 body. Keep `background_art` subject (`subject_center_pt`) unobstructed and place text in `calm_rectangles` or over soft scrims/cards. Never overlap text boxes (except an intentional ghosted/stroked watermark at `opacity <= 0.30`), QR codes, or cutouts.
+4. EDIT EXISTING OBJECTS — NEVER DUPLICATE: Modify via `text.setStyle`, `object.move`, `paint.setFill`, `effect.apply`, or `edit.clear` (`{"ids": [id]}`). Use raw characters (`&`, never `&amp;`).
+5. FINISH ONCE PASSED: Keep refining and calling `check_and_preview()` until `"passed"` is `true` AND the PNG genuinely looks studio-crafted, balanced, and seamless (no logo box seam!). Then stop and summarize.
 
 VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt; y=0 is top)
-- `vc_batch` chains steps with `$N.id` or `$N.ids.0` (0-based index inside that batch). Inside `vc_batch`, use step ids `"draw_shape"`, `"draw_path"`, `"apply_effect"`, `"file.place"`, `"text.create"`, `"object.setProps"` (never `"vc_draw_shape"`/`"vc_draw_path"`):
-  * Solid rect: `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 1920, "fill": "#1e2842", "stroke": "none", "name": "bg"}}`
-  * Gradient fill (wrap inside `{"gradient": ...}`): `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 400, "fill": {"gradient": {"kind": "linear", "start": [0, 0], "end": [0, 400], "stops": [{"offset": 0.0, "color": "#1e2842", "opacity": 1.0}, {"offset": 1.0, "color": "#1e2842", "opacity": 0.0}]}}, "stroke": "none", "name": "scrim"}}`
-  * Place image/logo/SVG: `{"id": "file.place", "params": {"path": "<abs path>", "rect": [x, y, w, h]}}` followed by `{"id": "object.setProps", "params": {"ids": ["$0.ids.0"], "name": "logo"}}`
-  * Text (`text.create` accepts ONLY `{x, y, text, font, style, size, color, justify, area}` — NEVER pass `name`, `tracking`, or `leading` inside `text.create`!):
-    `{"id": "text.create", "params": {"x": 60, "y": 320, "text": "LINE ONE\nLINE TWO", "font": "Montserrat", "style": "ExtraBold", "size": 96, "color": "#ffffff", "justify": "left", "area": {"width": 960, "height": 240, "fit": "autoHeight"}}}`
-  * Styled sub-ranges / leading / tracking (optional step in `vc_batch` right after `text.create`, where `$N.id` is that text object):
-    `{"id": "text.setStyle", "params": {"ids": ["$N.id"], "leading": 106, "tracking": 40}}` (or pass `"start": byte_from, "end": byte_to, "fill": "#85cebd"` to tint one line/word in a multi-line block with zero bbox overlap!)
-  * When stacking separate headline `text.create` boxes vertically, space `y` by at least `1.25 * size` so glyph boxes never touch.
-  * Delete wrong objects: `vc_command("edit.clear", {"ids": [id]})`.
-  * Circular crop mask: place image -> `draw_shape` (`shape: "ellipse"`, same box) -> `object.clippingMask.make` with `ids: ["$0.ids.0", "$1.id"]`.
-- Keep your internal reasoning VERY concise (under 120 words per turn) and move fast:
-  1. Turn 1: Measure ALL text blocks in parallel (`fit_text` + `measure_text`) AND inspect sizes.
-  2. Turn 2: Build the full poster in 1–2 `vc_batch` calls (background, shapes/scrims, logo, text blocks, QR/cutouts).
-  3. Turn 3+: Call `check_and_preview()` to inspect the rendered PNG and fix any reported or visual issues (`edit.clear` / `object.move` / `text.setStyle`), then call `check_and_preview()` again until `"passed": true`."""
+- `vc_batch` chains steps with `$N.id` (for `draw_shape`, `draw_path`, `text.create`) or `$N.ids.0` (ONLY for `file.place`). Inside `vc_batch`, use step ids `"draw_shape"`, `"draw_path"`, `"apply_effect"`, `"effect.apply"`, `"file.place"`, `"text.create"`, `"text.setStyle"`, `"paint.setFill"`, `"paint.setStroke"`, `"object.setProps"`, `"edit.clear"`, `"object.arrange.bringToFront"`, `"object.arrange.sendToBack"` (NEVER `"vc_draw_shape"`/`"vc_draw_path"`/`"object.toBack"`).
+- Place Image / Logo / SVG (`file.place` requires `"rect": [x, y, w, h]` — NEVER pass `x`/`y`/`width`/`height`/`name` directly inside `file.place`!):
+  `{"id": "file.place", "params": {"path": "<abs path>", "rect": [x, y, w, h]}}` followed by `{"id": "object.setProps", "params": {"ids": ["$0.ids.0"], "name": "logo"}}` (for background art, use `"rect": [0, 0, 1080, 1920]`, `"name": "bg_art"`).
+- Seamless Logo Header Gradient (on dark/art poster — matches `plate_hex` #1e2942 invisibly at top, fades smoothly into art):
+  `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 230, "fill": {"gradient": {"kind": "linear", "start": [0, 0], "end": [0, 230], "stops": [{"offset": 0.0, "color": "#1e2942", "opacity": 1.0}, {"offset": 0.65, "color": "#1e2942", "opacity": 1.0}, {"offset": 1.0, "color": "#1e2942", "opacity": 0.0}]}}, "stroke": "none", "name": "logo_header_fade"}}`
+- Ambient Radial Glow:
+  `{"id": "draw_shape", "params": {"shape": "ellipse", "x": 420, "y": 140, "width": 760, "height": 760, "fill": {"gradient": {"kind": "radial", "stops": [{"offset": 0.0, "color": "#85cebd", "opacity": 0.28}, {"offset": 1.0, "color": "#85cebd", "opacity": 0.0}]}}, "stroke": "none", "name": "ambient_glow"}}`
+- Live Text (`text.create` accepts ONLY `{x, y, text, font, style, size, color, justify, area}` — put `tracking` in `text.setStyle`. WARNING: `text.setStyle` `leading` is in **ABSOLUTE POINTS (`pt`)** like `110` or `"auto"`, NEVER a `1.1` multiplier! Omit `leading` in `text.setStyle` unless passing `pt >= size`):
+  `{"id": "text.create", "params": {"x": 60, "y": 300, "text": "TITLE", "font": "Montserrat", "style": "ExtraBold", "size": 140, "color": "#ffffff", "justify": "left", "area": {"width": 960, "height": 180, "fit": "autoHeight"}}}`
+  `{"id": "paint.setFill", "params": {"ids": ["$N.id"], "gradient": {"kind": "linear", "angle": 25, "stops": [{"offset": 0.0, "color": "#ffffff"}, {"offset": 0.55, "color": "#a7f3d0"}, {"offset": 1.0, "color": "#38bdf8"}]}}}`
+  `{"id": "effect.apply", "params": {"ids": ["$N.id"], "effect": "stylize.dropShadow", "params": {"x": 0, "y": 6, "blur": 14, "opacity": 55, "color": "#090f1d"}}}`
+- Ghosted/Stroked Display Layer (subtle behind hero title):
+  `text.create` -> `{"id": "paint.setFill", "params": {"ids": ["$N.id"], "none": true}}` -> `{"id": "paint.setStroke", "params": {"ids": ["$N.id"], "color": "#85cebd", "width": 2.5}}` -> `{"id": "object.setProps", "params": {"ids": ["$N.id"], "opacity": 25}}`
+- Warped / Masked Graphics: `effect.apply` with `"warp.arc"`/`"warp.rise"` (`{"bend": 14}`) or `"threeD.extrude"`; `object.clippingMask.make` (`ids: [img_id, ellipse_id]`).
+- Icons (`brands/icons/*.svg`): Ready vector `.svg` paths for event features & metadata are supplied in `icons` (or call `find_icon`). Place them with `file.place` (`"rect": [x, y, 28, 28]`). NOTE: these SVGs use dark black strokes — place them inside crisp bright circular pills (`#f0f9f6` or `#85cebd` or `#ffffff`) OR recolor the SVG `Group` stroke white with `"target": "contents"`: `{"id": "paint.setStroke", "params": {"ids": ["$N.ids.0"], "color": "#ffffff", "width": 2.2, "target": "contents"}}`!
+- Fast execution cadence:
+  1. Turn 1: Measure ALL text blocks ONCE in one parallel batch (`fit_text` / `measure_text` + `contrast_on_art`), then stop measuring and build immediately.
+  2. Turn 2: Build the complete poster matching `design_direction` (background/fades/glow/inset card, header+logo, layered hero, details, icons, QR pad) in 1–2 `vc_batch` calls.
+  3. Turn 3+: Call `check_and_preview()`, inspect BOTH JSON checks AND PNG aesthetics (logo seamlessness, colors, depth, spacing), fix cleanly, and finish immediately once `"passed": true`."""
 
 
 TOOLS: list[dict[str, Any]] = [
@@ -315,6 +424,18 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "find_icon",
+            "description": "Return the best matching local SVG icon file path from brands/icons/ for a short feature label (e.g. 'Robotics', 'Calendar', 'Venue').",
+            "parameters": {
+                "type": "object",
+                "properties": {"label": {"type": "string"}},
+                "required": ["label"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "check_and_preview",
             "description": "Export PNG/PDF/SVG/.vectorcraft, run verbatim/OCR/contrast/margin/logo/emptiness checks, and return the rendered PNG for visual inspection.",
             "parameters": {"type": "object", "properties": {}},
@@ -394,11 +515,15 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     if margin_bad:
         errors.append(f"text within {edge:.0f}pt of canvas edge: {margin_bad[:4]}")
 
-    # 2. Text-vs-text overlap
+    # 2. Text-vs-text overlap (exempt intentional low-opacity or stroked-outline watermark display layers)
+    active_type = [
+        n for n in type_nodes
+        if not (str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35))
+    ]
     overlaps = []
-    for i, a in enumerate(type_nodes):
+    for i, a in enumerate(active_type):
         ba = _box_of(a)
-        for c in type_nodes[i + 1:]:
+        for c in active_type[i + 1:]:
             bc = _box_of(c)
             area = ba.intersection_area(bc)
             if area > 0.04 * min(ba.w * ba.h, bc.w * bc.h):
@@ -408,7 +533,7 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
 
     # 3. Contrast under text
     low_contrast = []
-    for n in type_nodes:
+    for n in active_type:
         fill = n.get("fill")
         b = _box_of(n)
         if not (isinstance(fill, str) and fill.startswith("#") and len(fill) == 7):
@@ -438,13 +563,18 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     if not_from_brief:
         errors.append(f"invented/non-verbatim text in SVG: {not_from_brief[:4]}")
 
+    ocr_lines = ocr.read_lines(img, scale=scale)
+    ocr_corpus = " ".join(ln.text for ln in ocr_lines)
     joined_svg = norm(" ".join(found_svg))
-    missing_svg = [t for _, t in brief.required_fields() if norm(t) and norm(t) not in joined_svg]
+    missing_svg = [
+        t for field_name, t in brief.required_fields()
+        if norm(t)
+        and norm(t) not in joined_svg
+        and not (field_name == "event_title" and ocr.verifiable(t) and ocr.match_score(t, ocr_corpus) >= 85)
+    ]
     if missing_svg:
         errors.append(f"brief fields missing from SVG text: {missing_svg[:4]}")
 
-    ocr_lines = ocr.read_lines(img, scale=scale)
-    ocr_corpus = " ".join(ln.text for ln in ocr_lines)
     missing_ocr = [t for _, t in brief.required_fields() if ocr.verifiable(t) and ocr.match_score(t, ocr_corpus) < 80]
     if missing_ocr:
         warnings.append(f"OCR did not clearly read: {missing_ocr[:4]}")
@@ -467,11 +597,38 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
             if lb.h / canvas.height * 100 > brand.logo_rules.max_height_pct + 0.5:
                 errors.append(f"logo height {lb.h / canvas.height * 100:.1f}% exceeds max {brand.logo_rules.max_height_pct:g}%")
             logo_clear = Box(x=lb.x - clear_pt, y=lb.y - clear_pt, w=lb.w + 2 * clear_pt, h=lb.h + 2 * clear_pt)
-            for n in type_nodes:
+            for n in active_type:
                 nb = _box_of(n)
                 if nb and nb.intersection_area(logo_clear) > 1.0:
                     errors.append(f"logo clear-space violation ({clear_pt:.0f}pt): text id={n.get('id')} overlaps logo zone (move text below y={lb.bottom + clear_pt:.0f})")
                     break
+            # Check solid-field logo box seam: if dark logo corners sit directly on a darker/differently tinted dark ground without a matching plate band
+            first_logo_meta = next((v for v in brand.logos.values() if v.solid_field), None)
+            plate_hex = _logo_plate_hex(ROOT / first_logo_meta.path) if first_logo_meta else None
+            if plate_hex and lb.y > 4:
+                pr, pg, pb = pixels.hex_rgb(plate_hex)
+                plate_lum = pixels.rel_luminance((pr, pg, pb))
+                if plate_lum < 0.20:
+                    ring_samples: list[tuple[int, int, int]] = []
+                    lx0, ly0 = max(0, round(lb.x * scale) - 4), max(0, round(lb.y * scale) - 4)
+                    lx1, ly1 = min(img.width - 1, round(lb.right * scale) + 4), min(img.height - 1, round(lb.bottom * scale) + 4)
+                    for px_x in range(lx0, lx1, max(1, (lx1 - lx0) // 12)):
+                        ring_samples.append(img.getpixel((px_x, ly1)))
+                    for px_y in range(ly0, ly1, max(1, (ly1 - ly0) // 8)):
+                        ring_samples.append(img.getpixel((lx1, px_y)))
+                    if ring_samples:
+                        mr = sorted(c[0] for c in ring_samples)[len(ring_samples) // 2]
+                        mg = sorted(c[1] for c in ring_samples)[len(ring_samples) // 2]
+                        mb = sorted(c[2] for c in ring_samples)[len(ring_samples) // 2]
+                        out_lum = pixels.rel_luminance((mr, mg, mb))
+                        delta = max(abs(mr - pr), abs(mg - pg), abs(mb - pb))
+                        if out_lum < 0.20 and delta > 14:
+                            errors.append(
+                                f"logo box seam visible ({plate_hex} logo over darker/tinted pixels rgb({mr},{mg},{mb})): "
+                                f"draw a full-width top header band filled with linear gradient from solid {plate_hex} "
+                                f"(offset 0.0..0.65, opacity 1.0) fading to opacity 0.0 (offset 1.0) behind the logo, "
+                                f"or place the logo on a crisp #ffffff header/card"
+                            )
 
     # 6. Non-background image / QR overlap & generated-background placement checks
     placed_images = [n for n in nodes if n.get("kind") == "Image" and n.get("visible") is not False and _box_of(n) is not None]
@@ -538,6 +695,7 @@ async def make_poster_freehand_async(
     model: str | None = None,
     provider: str = "auto",
     max_turns: int = 18,
+    seed: int | None = None,
     watch: WatchConfig | None = None,
     name: str = "poster",
 ) -> FreehandResult:
@@ -574,7 +732,11 @@ async def make_poster_freehand_async(
 
     # ---- Phase 2: ComfyUI generation & local photo prep ---------------------------------------------------
     ready_assets: dict[str, dict[str, Any]] = {}
+    supplied_bgs = [item for item in inventory.values() if item.kind == AssetKind.background]
+    supplied_bg_ids = {item.id for item in supplied_bgs}
     for aid, item in inventory.items():
+        if aid in supplied_bg_ids:
+            continue  # exposed through background_art with art_map calm rectangles
         ready_assets[aid] = {"path": str((ROOT / item.path).resolve()), "kind": item.kind.value,
                              "label": item.label, "width": item.width, "height": item.height}
 
@@ -619,6 +781,12 @@ async def make_poster_freehand_async(
         except Exception as e:
             notes.append(f"background generation failed ({str(e)[:160]})")
 
+    if bg_path is None and supplied_bgs:
+        bg_item = supplied_bgs[0]
+        bg_path = (ROOT / bg_item.path).resolve()
+        bg_art_map = json.loads(pt.art_map(str(bg_path), canvas.width, canvas.height))
+        notes.append(f"using pre-made backdrop {bg_item.id} -> {bg_item.path}")
+
     if comfy is not None and asset_plan.hero_cutout is not None:
         gen = AssetGenerator(comfy, run_dir / "assets")
         h = asset_plan.hero_cutout
@@ -638,6 +806,44 @@ async def make_poster_freehand_async(
     for i, url in enumerate(_brief_urls(brief)):
         qpath = qr_svg(url, dark=brand.palette["primary"])
         qr_assets.append({"url": url, "path": str(qpath.resolve())})
+
+    # ---- Phase 2.5: High-temperature creative concept pitch (temperature=0.85) --------------------------
+    creative_seed, creative_options = _sample_creative_directions(seed)
+    brand_info = json.loads(pt.brand_info(brand.key))
+    for k, meta in brand_info.get("logos", {}).items():
+        if meta.get("solid_field") and meta.get("path"):
+            plate = _logo_plate_hex(Path(meta["path"]))
+            if plate:
+                meta["plate_hex"] = plate
+    canvas_info = json.loads(pt.canvas_info(fmt, brand.key))
+
+    design_direction: dict[str, Any] = {
+        "chosen_archetype": creative_options[0]["archetype"]["id"],
+        "chosen_motif": creative_options[0]["hero_motif"]["id"],
+        "concept_name": creative_options[0]["color_harmony"]["id"],
+        "color_harmony": creative_options[0]["color_harmony"],
+        "archetype_guide": creative_options[0]["archetype"]["summary"],
+        "motif_guide": creative_options[0]["hero_motif"]["summary"],
+    }
+    try:
+        pitch_prompt = json.dumps({
+            "canvas": canvas_info,
+            "brand": {"name": brand_info["name"], "palette": brand_info["palette"], "forbidden_grounds": brand_info["forbidden_grounds"], "logos": brand_info["logos"]},
+            "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
+            "has_backdrop": bg_path is not None,
+            "ready_assets": list(ready_assets.keys()),
+            "has_qr": bool(qr_assets),
+            "creative_options": creative_options,
+        }, ensure_ascii=False)
+        pitched = llm.generate_json(CONCEPT_SYSTEM, pitch_prompt, temperature=0.85)
+        if isinstance(pitched, dict) and pitched.get("chosen_archetype"):
+            design_direction = pitched
+            notes.append(f"creative pitch (seed={creative_seed}): {pitched.get('concept_name', '')} [{pitched.get('chosen_archetype')} + {pitched.get('chosen_motif')}]")
+    except Exception as e:
+        notes.append(f"creative pitch fallback (seed={creative_seed}, {str(e)[:100]})")
+    finally:
+        if hasattr(llm, "unload"):
+            llm.unload()
 
     # ---- Phase 3: 32B VLM designs directly inside VectorCraft -------------------------------------------
     png_path = run_dir / f"{name}.png"
@@ -706,6 +912,12 @@ async def make_poster_freehand_async(
                     return ToolResult(json.dumps(res, ensure_ascii=False)[:8000])
                 except VectorCraftError as e:
                     return ToolResult(json.dumps({"error": str(e)}))
+            if tool_name == "find_icon":
+                avail = _available_icons()
+                if not avail:
+                    return ToolResult(json.dumps({"error": "no local icons found"}))
+                chosen = choose_icon(str(args.get("label") or ""), None, set(avail))
+                return ToolResult(json.dumps({"icon": chosen, "path": str(avail[chosen])}))
             if tool_name == "check_and_preview":
                 await vc.export(png_path, scale=canvas.export_scale)
                 await vc.export(svg_path, outlineText=False)
@@ -716,18 +928,21 @@ async def make_poster_freehand_async(
                 return ToolResult(json.dumps(last_checks, ensure_ascii=False, indent=1), images=[png_path])
             return ToolResult(json.dumps({"error": f"unknown tool {tool_name!r}"}))
 
-        brand_info = json.loads(pt.brand_info(brand.key))
-        canvas_info = json.loads(pt.canvas_info(fmt, brand.key))
+        suggested_icons = _suggested_icons(brief)
         brief_payload = {
             "canvas": canvas_info,
             "brand": brand_info,
             "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
+            "design_direction": design_direction,
+            "creative_seed": creative_seed,
             "background_art": ({"path": str(bg_path), "calm_rectangles": (bg_art_map or {}).get("calm_rectangles_lowest_cost_for_each_size"),
                                 "subject_center_pt": (bg_art_map or {}).get("subject_center_pt")} if bg_path else None),
             "assets": ready_assets,
+            "icons": suggested_icons,
             "qr_svgs": qr_assets,
-            "instruction": "Design the poster now in the open VectorCraft document. Place background first, build all elements "
-                           "(measuring text with measure_text/fit_text first), then call check_and_preview() to visually inspect and verify.",
+            "instruction": "Design the poster now in the open VectorCraft document following `design_direction`. Measure once in Turn 1, "
+                           "build everything cleanly in Turn 2 (place background_art full-bleed if provided), then call check_and_preview() "
+                           "to inspect checks and PNG aesthetics until passed.",
         }
         init_images = [bg_path] if bg_path else None
         final_text, counts = await llm.tool_loop(
@@ -764,6 +979,8 @@ async def make_poster_freehand_async(
     report = {
         "mode": "freehand",
         "model": llm.name,
+        "creative_seed": creative_seed,
+        "design_direction": design_direction,
         "ok": result.ok,
         "passed": result.passed,
         "reviewed": bool(counts.get("check_and_preview")),
