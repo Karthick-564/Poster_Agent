@@ -18,18 +18,38 @@ RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
 class TokenHarborLLM:
-    def __init__(self, model: str | None = None, timeout: float = 120.0, retries: int = 3):
-        chosen = model or optional_env("TOKENHARBOR_MODEL", DEFAULT_MODEL)
+    def __init__(
+        self,
+        model: str | None = None,
+        timeout: float = 120.0,
+        retries: int = 3,
+        *,
+        api_url: str = API,
+        api_key_env: str = "TOKENHARBOR_API_KEY",
+        provider_name: str = "tokenharbor",
+        default_model: str = DEFAULT_MODEL,
+        model_env: str = "TOKENHARBOR_MODEL",
+        reasoning_effort: str | None = None,
+    ):
+        chosen = model or optional_env(model_env, default_model)
         self.model = chosen
         self.timeout = timeout
         self.retries = retries
-        self.name = f"tokenharbor:{chosen}"
+        self.api_url = api_url
+        self.api_key_env = api_key_env
+        self.provider_name = provider_name
+        self.reasoning_effort = (
+            reasoning_effort
+            if reasoning_effort is not None
+            else (optional_env("TOKENHARBOR_REASONING", "low") if provider_name == "tokenharbor" else None)
+        )
+        self.name = f"{provider_name}:{chosen}"
 
     def available(self) -> bool:
-        return bool(optional_env("TOKENHARBOR_API_KEY"))
+        return bool(optional_env(self.api_key_env))
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {env_value('TOKENHARBOR_API_KEY')}"}
+        return {"Authorization": f"Bearer {env_value(self.api_key_env)}"}
 
     def generate_json(self, system: str, user: str, *, images: list[Path] | None = None,
                       temperature: float = 0.2) -> dict:
@@ -44,10 +64,12 @@ class TokenHarborLLM:
             "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
         }
+        if self.reasoning_effort:
+            body["reasoning"] = {"effort": self.reasoning_effort}
         last = ""
         for attempt in range(self.retries):
             try:
-                r = httpx.post(API, headers=self._headers(), json=body, timeout=self.timeout)
+                r = httpx.post(self.api_url, headers=self._headers(), json=body, timeout=self.timeout)
             except httpx.HTTPError as e:
                 last = f"network error: {type(e).__name__}"
             else:
@@ -101,11 +123,13 @@ class TokenHarborLLM:
                     "messages": messages,
                     "tools": tools,
                 }
+                if self.reasoning_effort:
+                    body["reasoning"] = {"effort": self.reasoning_effort}
                 data = None
                 last = ""
                 for attempt in range(self.retries + 1):
                     try:
-                        r = await client.post(API, headers=self._headers(), json=body)
+                        r = await client.post(self.api_url, headers=self._headers(), json=body)
                     except httpx.HTTPError as e:
                         last = f"network error: {type(e).__name__}: {str(e)[:140]}"
                     else:
@@ -125,6 +149,8 @@ class TokenHarborLLM:
                 saved: dict[str, Any] = {"role": "assistant", "content": text}
                 if tcalls:
                     saved["tool_calls"] = tcalls
+                if msg.get("extra_content"):
+                    saved["extra_content"] = msg["extra_content"]
                 messages.append(saved)
                 log({
                     "turn": turn,
@@ -159,7 +185,7 @@ class TokenHarborLLM:
                         res = ToolResult(json.dumps({"error": f"{type(e).__name__}: {str(e)[:400]}"}))
                     log({"turn": turn, "tool": name, "args": args, "result": res.text[:800],
                          "images": [str(p) for p in res.images]})
-                    messages.append({"role": "tool", "tool_call_id": call_id, "content": res.text})
+                    messages.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": res.text})
                     pending_images.extend(res.images)
 
                 if pending_images:
@@ -181,12 +207,17 @@ class TokenHarborLLM:
                     })
 
                 if len(messages) > 28:
-                    old_calls = [
-                        f"tool: {m.get('content', '')[:120]}"
-                        for m in messages[2:-14] if m.get("role") == "tool"
-                    ]
-                    summary = {"role": "user", "content": "EARLIER ACTIONS SUMMARY (already in document — do NOT recreate):\n" + "\n".join(old_calls[-12:])}
-                    messages = messages[:2] + [summary] + messages[-14:]
+                    cut = len(messages) - 14
+                    # Never split an assistant tool_calls turn from its tool results (required by Gemini).
+                    while cut > 2 and messages[cut].get("role") != "assistant":
+                        cut -= 1
+                    if cut > 2:
+                        old_calls = [
+                            f"{m.get('name') or 'tool'}: {m.get('content', '')[:120]}"
+                            for m in messages[2:cut] if m.get("role") == "tool"
+                        ]
+                        summary = {"role": "user", "content": "EARLIER ACTIONS SUMMARY (already in document — do NOT recreate):\n" + "\n".join(old_calls[-12:])}
+                        messages = messages[:2] + [summary] + messages[cut:]
             else:
                 final_text = "Reached max turns."
         return final_text, counts

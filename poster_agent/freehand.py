@@ -30,6 +30,7 @@ from poster_agent.checks.emptiness import measure_emptiness
 from poster_agent.compile.vc_client import ROOT, VectorCraftError, VectorCraftSession, WatchConfig
 from poster_agent.ingest import Brief, InventoryItem
 from poster_agent.layout.base import resolve_color
+from poster_agent.layout.fonts import FontBook
 from poster_agent.layout.icons import choose_icon
 from poster_agent.layout.qr import qr_svg
 from poster_agent.llm.ollama_agent import OllamaVisionLLM, ToolResult
@@ -138,6 +139,38 @@ _COLOR_HARMONIES: list[dict[str, Any]] = [
 ]
 
 
+_TYPOGRAPHY_VOICES: list[dict[str, str]] = [
+    {"id": "editorial_serif_contrast", "note": "Georgia Bold display + Georgia Italic accent/eyebrow + Barlow Regular clean body metadata"},
+    {"id": "industrial_impact_poster", "note": "Impact Regular tight display headline + Bahnschrift Bold subheads + Corbel Regular structured grid"},
+    {"id": "condensed_geometric_stack", "note": "Barlow Condensed Bold tall compressed hero + Montserrat Light wide-tracked kicker + Barlow Regular details"},
+    {"id": "modern_humanist_clean", "note": "Montserrat ExtraBold wall-to-wall display + Candara Bold/Regular warm readable highlights"},
+    {"id": "classic_crest_cambria", "note": "Cambria Bold institutional serif headline + Trebuchet MS Bold labels + Barlow Regular metadata"},
+]
+
+
+def _available_fonts_summary() -> dict[str, list[str]]:
+    """Return {family: [styles]} guaranteed available in both FontBook and VectorCraft."""
+    book = FontBook()
+    candidates = [
+        ("Montserrat", ["ExtraBold", "Bold", "Regular", "Light"]),
+        ("Barlow", ["Bold", "Regular"]),
+        ("Barlow Condensed", ["Bold", "Regular"]),
+        ("Georgia", ["Bold", "Italic", "Regular"]),
+        ("Impact", ["Regular"]),
+        ("Bahnschrift", ["Bold", "Regular"]),
+        ("Candara", ["Bold", "Regular"]),
+        ("Corbel", ["Bold", "Regular"]),
+        ("Trebuchet MS", ["Bold", "Regular"]),
+        ("Cambria", ["Bold"]),
+    ]
+    out: dict[str, list[str]] = {}
+    for fam, styles in candidates:
+        avail = [st for st in styles if (fam.casefold(), st.casefold()) in book._files]
+        if avail:
+            out[fam] = avail
+    return out
+
+
 def _sample_creative_directions(seed: int | None = None) -> tuple[int, list[dict[str, Any]]]:
     """Sample 3 contrasting studio direction candidates to break model mode-collapse."""
     used_seed = random.SystemRandom().randrange(1, 2**31 - 1) if seed is None else int(seed)
@@ -145,8 +178,15 @@ def _sample_creative_directions(seed: int | None = None) -> tuple[int, list[dict
     archs = rng.sample(_COMPOSITION_ARCHETYPES, 3)
     motifs = rng.sample(_HERO_MOTIFS, 3)
     colors = rng.sample(_COLOR_HARMONIES, 3)
+    voices = rng.sample(_TYPOGRAPHY_VOICES, 3)
     options = [
-        {"option": i + 1, "archetype": archs[i], "hero_motif": motifs[i], "color_harmony": colors[i]}
+        {
+            "option": i + 1,
+            "archetype": archs[i],
+            "hero_motif": motifs[i],
+            "color_harmony": colors[i],
+            "typography_voice": voices[i],
+        }
         for i in range(3)
     ]
     return used_seed, options
@@ -180,11 +220,14 @@ def _suggested_icons(brief: Brief) -> dict[str, str]:
 CONCEPT_SYSTEM = """You are a creative director pitching ONE bold, distinctive visual concept before layout execution begins.
 Three contrasting `creative_options` are supplied from the studio dice so different posters never look identical.
 Pick the option that best amplifies the brief (or boldly adapt one of its parts) while honoring `brand.forbidden_grounds` and asset availability:
-- Never repeat the generic "dark top header + bottom translucent card" when `gallery_inset_frame`, `airy_white_bottom_fade`, `split_curved_sheet`, or `editorial_plaque_crest` makes a fresher poster!
+- Never repeat generic SaaS web-UI stacked translucent cards when bold graphic blocks, `gallery_inset_frame`, `airy_white_bottom_fade`, `split_curved_sheet`, or `editorial_plaque_crest` makes a truer studio poster!
+- Pair an expressive `typography_voice` (from `creative_options` / `fonts_available`) and plan any `generated_hero` / `cutout` subject at bold foreground scale (`35-55%` poster height) plus subtle graphic texture (dot matrix, dotted arc of small circles, or cropped halo).
 - Return ONE JSON object:
 {
   "chosen_archetype": str,
   "chosen_motif": str,
+  "typography_voice": str,
+  "texture_motif": str,
   "concept_name": str,
   "ground_style": "light_white | dark_navy | full_art_fade | inset_card | duotone_wash",
   "palette_hexes": ["#ground", "#dominant_type", "#accent_1", "#accent_2"],
@@ -196,9 +239,9 @@ Pick the option that best amplifies the brief (or boldly adapt one of its parts)
 
 
 DESIGNER_SYSTEM = """You are a senior studio graphic designer creating an award-worthy institutional event poster directly inside VectorCraft.
-Follow the chosen `design_direction` concept boldly — make every poster look custom-crafted, NEVER flat uniform stacked lines on a raw photo!
+Follow the chosen `design_direction` concept boldly — make every poster look like authentic printed graphic design, NEVER flat UI cards or uniform stacked lines!
 
-CRAFT & STUDIO QUALITY RULES (make every poster look custom-designed by a human studio, NEVER flat blocks on a raw photo):
+CRAFT & STUDIO QUALITY RULES (make every poster look custom-designed by a human studio, NEVER web-dashboard boxes):
 1. LOGO SEAMLESS INTEGRATION (CRITICAL — zero pasted-sticker seams):
    - Brand logos in `brand.logos` carry `solid_field: true` and `plate_hex` (e.g. `#1e2942`, dark navy box!). NEVER drop a dark navy logo box directly onto a bright photo, gradient, or darker sky (`#050a18`) where its rectangular border sticks out!
    - Either: (a) Draw a **full-width top header band filled with a vertical linear gradient starting SOLID `plate_hex` (`#1e2942`, `opacity: 1.0` across `offset 0.0..0.65` behind the whole logo) fading smoothly to `opacity: 0.0` at `offset 1.0`** — so the logo vanishes seamlessly into the band AND the band melts seamlessly into the art! Prefer `rectangle` (`3.08:1`) in this band.
@@ -206,13 +249,20 @@ CRAFT & STUDIO QUALITY RULES (make every poster look custom-designed by a human 
 2. BLENDING, FADING & ATMOSPHERIC DEPTH (never hard edges between art and ground):
    - When using a `background_art` backdrop or photo:
      * **Light / Editorial Fade (`Swagatham` / `AI in Agriculture` style):** Place art in the lower or side canvas over `#ffffff`/`#f3f7fa`, then cover its top/side edge with a tall **linear fade scrim matching the ground** (`opacity 1.0 -> 0.0`) so photo and white paper melt together seamlessly.
-     * **Gallery Inset Frame (`Electric Conclave` style):** Place rich texture/art full-bleed `[0,0,w,h]`, draw a dark tint or border frame, and float an inset `#ffffff` (or `#f8fafc`) card with `stylize.dropShadow` (`blur: 18, opacity: 35`) for crisp typography while the art frames all 4 edges!
-     * **Atmospheric Tinted Canvas (`Technology Day` / Cultural style):** Place dark/dusk art full-bleed, layer subtle **radial ambient glow ellipses** (`kind: "radial"`, `#85cebd` or `#2bb3c0` at `opacity: 0.25 -> 0.0`), and wash busy zones gently with translucent gradients (`opacity 0.0 -> 0.78`) — avoid clunky heavy rounded black boxes with thick bars when an open atmospheric fade or floating frosted panel looks cleaner!
+     * **Gallery Inset Frame (`Electric Conclave` style):** Place rich texture/art full-bleed `[0,0,w,h]`, draw a dark tint or crisp keyline frame, and float an inset `#ffffff` (or `#f8fafc`) card with `stylize.dropShadow` (`blur: 18, opacity: 35`) for crisp typography while the art frames all 4 edges!
+     * **Atmospheric Tinted Canvas (`Technology Day` / Cultural style):** Place dark/dusk art full-bleed, layer subtle **linear edge/band gradient washes** (`kind: "linear"`, `opacity 0.0 -> 0.78`), and keep crisp geometric rings (`fill: "none"`, `opacity: 14`) — NEVER use filled radial-gradient ellipses (they leave visible oval seams in VectorCraft) and avoid stacking dark translucent boxes!
 3. RICH HARMONIOUS COLOR BEYOND TWO FLAT HEXES:
    - Anchor in `brand.palette` (`#1e2842`, `#85cebd`, `#705355`, `#ffffff`), and expand tastefully with harmonious tonal gradients & theme hues (deep midnight `#10182b`, sapphire `#0e4d7a`, vibrant cyan-teal `#0d8fa6` / `#2ec4b6`, pale mist `#f3f7fa`, warm gold `#d99b26` for cultural/celebration highlights). Honor `forbidden_grounds` (never use brand accent `#85cebd` as a full background).
-4. EXPRESSIVE STUDIO TYPOGRAPHY (NEVER uniform flat stacked text lines):
-   - **Hero Gradient Type:** Paint hero display titles with `paint.setFill` linear/diagonal gradient (e.g. `#ffffff -> #a7f3d0 -> #38bdf8` on dark grounds, or `#1e2842 -> #0e7490 -> #2bb3c0` on light grounds) + subtle `stylize.dropShadow` when over art!
-   - **Layered Display Depth:** Combine contrasting typographic voices: wide-tracked `Light` uppercase eyebrow (`tracking: 240`) flanked by thin hairline rules, huge condensed or bold display hero (`Barlow Condensed Bold` or `Montserrat ExtraBold`), an optional **giant stroked/ghost watermark year or motif (`fill: "none"`, `stroke: "#85cebd"`, `opacity: 0.22`) layered behind the solid hero**, and a **reversed solid accent ribbon bar** for the key hook/subtitle/CTA!
+4. EXPRESSIVE MULTI-FONT TYPOGRAPHY (pick `{font, style}` directly from `fonts_available`):
+   - **Follow `design_direction.typography_voice`:** Pair contrasting fonts (`Georgia` Bold/Italic serif authority, `Impact` Regular tight condensed impact, `Bahnschrift` Bold, `Cambria` Bold, `Candara`, `Corbel`, `Barlow Condensed` Bold, `Montserrat` ExtraBold/Light) — NEVER invent unsupported font styles (note: `Impact` uses `Regular`; `Cambria` uses `Bold`).
+   - **Scale & Gradient Type:** Make the hero display wall-to-wall (`80-95%` safe width) and paint hero display titles with `paint.setFill` linear/diagonal gradient + subtle `stylize.dropShadow` when over art!
+   - **Layered Display Depth:** Combine contrasting voices: wide-tracked uppercase eyebrow (`tracking: 240`) flanked by hairline rules, dominant display hero, an optional **giant stroked/ghost watermark year or motif (`fill: "none"`, `stroke: "#85cebd"`, `opacity: 0.22`) layered behind the solid hero**, and a **reversed solid accent ribbon bar** for the key hook/subtitle/CTA!
+5. ANTI-UI-CARD POSTER CRAFT & GRAPHIC TEXTURE:
+   - **Ban SaaS UI boxes:** Do NOT stack rounded translucent boxes (`radius: 16..24` dark frosted containers with vertical accent bars) unless building `gallery_inset_frame` or `split_curved_sheet`. Use bold architectural splits (`radius: 0..6`), thin hairlines, typographic hierarchy, and clean open breathing room instead.
+   - **Tactile Vector Craft Details:** Add crisp studio texture matching `design_direction.texture_motif`: e.g., a subtle corner `4x6` dot-matrix grid (`4pt` circles at `opacity: 22` in one `draw_path`), a dotted curved trajectory arc built from small circle subpaths inside `draw_path` (NEVER pass `strokeDasharray`), or an oversized low-opacity cropped geometric ring/halo (`opacity: 14`).
+6. HERO CUTOUT & FEATURED SUBJECT PLACEMENT (`assets`):
+   - Whenever `assets` contains a `generated_hero` (`cutout__*` / `hero__*`) or framed portrait (`headshot`/`photo`): make it a **commanding foreground anchor (`35-55%` of poster height)** — NEVER shrink a hero cutout into a tiny postage stamp!
+   - Stage cutouts in their own dedicated hero showcase zone (beside an asymmetric title column, above the footer, or centered on a glowing radial halo/plinth) so NO text box overlaps the cutout's bounding box.
 
 HARD GUARDRAILS
 1. VERBATIM COPY: Every printed word MUST come from BRIEF (exact words; you may change letter case). Never invent taglines, venue/college names not in BRIEF, dates, prices, or extra copy. Every field in BRIEF MUST appear on the poster. Short structural labels (`DATE`, `TIME`, `VENUE`, `HIGHLIGHTS`, `CHIEF GUEST`, `SCAN TO REGISTER`) are allowed.
@@ -222,13 +272,13 @@ HARD GUARDRAILS
 5. FINISH ONCE PASSED: Keep refining and calling `check_and_preview()` until `"passed"` is `true` AND the PNG genuinely looks studio-crafted, balanced, and seamless (no logo box seam!). Then stop and summarize.
 
 VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt; y=0 is top)
-- `vc_batch` chains steps with `$N.id` (for `draw_shape`, `draw_path`, `text.create`) or `$N.ids.0` (ONLY for `file.place`). Inside `vc_batch`, use step ids `"draw_shape"`, `"draw_path"`, `"apply_effect"`, `"effect.apply"`, `"file.place"`, `"text.create"`, `"text.setStyle"`, `"paint.setFill"`, `"paint.setStroke"`, `"object.setProps"`, `"edit.clear"`, `"object.arrange.bringToFront"`, `"object.arrange.sendToBack"` (NEVER `"vc_draw_shape"`/`"vc_draw_path"`/`"object.toBack"`).
+- `vc_batch` chains steps with `$N.id` (for `draw_shape`, `draw_path`, `text.create`) or `$N.ids.0` (ONLY for `file.place`). **Index `$N` is the 0-based index of the step in THAT batch.** Inside `vc_batch`, use step ids `"draw_shape"`, `"draw_path"`, `"apply_effect"`, `"effect.apply"`, `"file.place"`, `"text.create"`, `"text.setStyle"`, `"paint.setFill"`, `"paint.setStroke"`, `"object.setProps"`, `"edit.clear"`, `"object.arrange.bringToFront"`, `"object.arrange.sendToBack"` (NEVER `"vc_draw_shape"`/`"vc_draw_path"`/`"object.toBack"`, and NEVER guess IDs in `vc_inspect(ids=[...])` — use `vc_inspect(depth=1)` or `kind="Type"`). Never re-place a second `bg_art` later unless you call `object.arrange.sendToBack` immediately.
 - Place Image / Logo / SVG (`file.place` requires `"rect": [x, y, w, h]` — NEVER pass `x`/`y`/`width`/`height`/`name` directly inside `file.place`!):
   `{"id": "file.place", "params": {"path": "<abs path>", "rect": [x, y, w, h]}}` followed by `{"id": "object.setProps", "params": {"ids": ["$0.ids.0"], "name": "logo"}}` (for background art, use `"rect": [0, 0, 1080, 1920]`, `"name": "bg_art"`).
 - Seamless Logo Header Gradient (on dark/art poster — matches `plate_hex` #1e2942 invisibly at top, fades smoothly into art):
   `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 0, "width": 1080, "height": 230, "fill": {"gradient": {"kind": "linear", "start": [0, 0], "end": [0, 230], "stops": [{"offset": 0.0, "color": "#1e2942", "opacity": 1.0}, {"offset": 0.65, "color": "#1e2942", "opacity": 1.0}, {"offset": 1.0, "color": "#1e2942", "opacity": 0.0}]}}, "stroke": "none", "name": "logo_header_fade"}}`
-- Ambient Radial Glow:
-  `{"id": "draw_shape", "params": {"shape": "ellipse", "x": 420, "y": 140, "width": 760, "height": 760, "fill": {"gradient": {"kind": "radial", "stops": [{"offset": 0.0, "color": "#85cebd", "opacity": 0.28}, {"offset": 1.0, "color": "#85cebd", "opacity": 0.0}]}}, "stroke": "none", "name": "ambient_glow"}}`
+- Soft Scrim Band (full-width linear fade over busy art so text stays legible without a box edge):
+  `{"id": "draw_shape", "params": {"shape": "rectangle", "x": 0, "y": 540, "width": 1080, "height": 680, "fill": {"gradient": {"kind": "linear", "start": [0, 540], "end": [0, 1220], "stops": [{"offset": 0.0, "color": "#090f1d", "opacity": 0.0}, {"offset": 0.5, "color": "#090f1d", "opacity": 0.72}, {"offset": 1.0, "color": "#090f1d", "opacity": 0.0}]}}, "stroke": "none", "name": "mid_scrim"}}`
 - Live Text (`text.create` accepts ONLY `{x, y, text, font, style, size, color, justify, area}` — put `tracking` in `text.setStyle`. WARNING: `text.setStyle` `leading` is in **ABSOLUTE POINTS (`pt`)** like `110` or `"auto"`, NEVER a `1.1` multiplier! Omit `leading` in `text.setStyle` unless passing `pt >= size`):
   `{"id": "text.create", "params": {"x": 60, "y": 300, "text": "TITLE", "font": "Montserrat", "style": "ExtraBold", "size": 140, "color": "#ffffff", "justify": "left", "area": {"width": 960, "height": 180, "fit": "autoHeight"}}}`
   `{"id": "paint.setFill", "params": {"ids": ["$N.id"], "gradient": {"kind": "linear", "angle": 25, "stops": [{"offset": 0.0, "color": "#ffffff"}, {"offset": 0.55, "color": "#a7f3d0"}, {"offset": 1.0, "color": "#38bdf8"}]}}}`
@@ -237,10 +287,10 @@ VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt;
   `text.create` -> `{"id": "paint.setFill", "params": {"ids": ["$N.id"], "none": true}}` -> `{"id": "paint.setStroke", "params": {"ids": ["$N.id"], "color": "#85cebd", "width": 2.5}}` -> `{"id": "object.setProps", "params": {"ids": ["$N.id"], "opacity": 25}}`
 - Warped / Masked Graphics: `effect.apply` with `"warp.arc"`/`"warp.rise"` (`{"bend": 14}`) or `"threeD.extrude"`; `object.clippingMask.make` (`ids: [img_id, ellipse_id]`).
 - Icons (`brands/icons/*.svg`): Ready vector `.svg` paths for event features & metadata are supplied in `icons` (or call `find_icon`). Place them with `file.place` (`"rect": [x, y, 28, 28]`). NOTE: these SVGs use dark black strokes — place them inside crisp bright circular pills (`#f0f9f6` or `#85cebd` or `#ffffff`) OR recolor the SVG `Group` stroke white with `"target": "contents"`: `{"id": "paint.setStroke", "params": {"ids": ["$N.ids.0"], "color": "#ffffff", "width": 2.2, "target": "contents"}}`!
-- Fast execution cadence:
-  1. Turn 1: Measure ALL text blocks ONCE in one parallel batch (`fit_text` / `measure_text` + `contrast_on_art`), then stop measuring and build immediately.
-  2. Turn 2: Build the complete poster matching `design_direction` (background/fades/glow/inset card, header+logo, layered hero, details, icons, QR pad) in 1–2 `vc_batch` calls.
-  3. Turn 3+: Call `check_and_preview()`, inspect BOTH JSON checks AND PNG aesthetics (logo seamlessness, colors, depth, spacing), fix cleanly, and finish immediately once `"passed": true`."""
+- Fast execution cadence (finish cleanly in 5-8 turns):
+  1. Turn 1: Measure ALL text blocks ONCE in one parallel batch (`measure_text` returns `widest_pt`; `fit_text` only checks fit). Set each text box's `area.width` tight (`widest_pt + 20`) so empty trailing width never hits adjacent cutouts; `object.setProps` cannot resize `area` (recreate with `edit.clear` + `text.create` if needed).
+  2. Turn 2: Build the complete poster (background/fades/glow/inset card, header+logo, cutouts, layered hero, details, icons on pale pills or recolored white via `target: "contents"`, QR pad) in 1–2 `vc_batch` calls.
+  3. Turn 3: Call `check_and_preview()` IMMEDIATELY before any extra inspection! Fix all reported errors + visual polish together in Turn 4, call `check_and_preview()` again, and finish as soon as `"passed": true`."""
 
 
 TOOLS: list[dict[str, Any]] = [
@@ -504,11 +554,15 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     warnings: list[str] = []
 
     # 1. Text overflow & margin checks on real VectorCraft bounds
+    active_type = [
+        n for n in type_nodes
+        if not (str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35))
+    ]
     overflows = [f"{n.get('name') or 'text'} (id={n.get('id')})" for n in type_nodes if n.get("overflow")]
     if overflows:
         errors.append(f"text overflow in: {overflows}")
     margin_bad = []
-    for n in type_nodes:
+    for n in active_type:
         b = _box_of(n)
         if b.x < edge - 0.5 or b.y < edge - 0.5 or b.right > canvas.width - edge + 0.5 or b.bottom > canvas.height - edge + 0.5:
             margin_bad.append(f"id={n.get('id')} ({b.x:.0f},{b.y:.0f}..{b.right:.0f},{b.bottom:.0f})")
@@ -516,10 +570,6 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
         errors.append(f"text within {edge:.0f}pt of canvas edge: {margin_bad[:4]}")
 
     # 2. Text-vs-text overlap (exempt intentional low-opacity or stroked-outline watermark display layers)
-    active_type = [
-        n for n in type_nodes
-        if not (str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35))
-    ]
     overlaps = []
     for i, a in enumerate(active_type):
         ba = _box_of(a)
@@ -557,7 +607,7 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     for f in (brand.footer.website, brand.footer.phone, brand.footer.address, brand.footer.email):
         if f:
             allowed_words |= set(norm(f).split())
-    for w in ("date", "time", "venue", "highlights", "register", "contact", "details", "speakers", "speaker", "chief", "guest"):
+    for w in ("date", "time", "venue", "highlights", "register", "scan", "to", "contact", "details", "speakers", "speaker", "chief", "guest"):
         allowed_words.add(w)
     not_from_brief = [t for t in found_svg if any(wd not in allowed_words for wd in norm(t).split())]
     if not_from_brief:
@@ -649,7 +699,7 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     ]
     for q in qr_or_cutout_nodes:
         qb = _box_of(q)
-        for tn in type_nodes:
+        for tn in active_type:
             tb = _box_of(tn)
             if tb and qb.intersection_area(tb) > 0.03 * min(qb.w * qb.h, tb.w * tb.h):
                 errors.append(f"text overlaps foreground graphic/QR: text id={tn.get('id')} & graphic id={q.get('id')}")
@@ -676,12 +726,40 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
 
 
 def _pick_freehand_llm(model: str | None = None, provider: str = "auto"):
-    """Use Token Harbor (e.g. deepseek-v4.1-flash:free) when configured, else local Ollama VLM."""
-    if provider == "ollama" or (model and any(tag in model.lower() for tag in ("qwen", "lfm", "ollama"))):
+    """Select freehand multimodal designer agent (Gemini, Token Harbor, OpenRouter, or local Ollama VLM)."""
+    if provider == "ollama" or (model and any(tag in model.lower() for tag in ("qwen3-vl", "lfm", "ollama"))):
         return OllamaVisionLLM(model=model)
+    if provider == "gemini" or (model and "gemini" in model.lower()):
+        return TokenHarborLLM(
+            model=model or "gemini-3.5-flash",
+            api_url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            api_key_env="GEMINI_API_KEY",
+            provider_name="gemini",
+            default_model="gemini-3.5-flash",
+            model_env="GEMINI_FREEHAND_MODEL",
+        )
+    if provider == "openrouter":
+        return TokenHarborLLM(
+            model=model or "google/gemini-2.5-flash",
+            api_url="https://openrouter.ai/api/v1/chat/completions",
+            api_key_env="OPENROUTER_API_KEY",
+            provider_name="openrouter",
+            default_model="google/gemini-2.5-flash",
+            model_env="OPENROUTER_MODEL",
+        )
     th = TokenHarborLLM(model=model)
     if provider == "tokenharbor" or th.available():
         return th
+    gem = TokenHarborLLM(
+        model=model or "gemini-3.5-flash",
+        api_url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        api_key_env="GEMINI_API_KEY",
+        provider_name="gemini",
+        default_model="gemini-3.5-flash",
+        model_env="GEMINI_FREEHAND_MODEL",
+    )
+    if gem.available():
+        return gem
     return OllamaVisionLLM(model=model)
 
 
@@ -820,18 +898,21 @@ async def make_poster_freehand_async(
     design_direction: dict[str, Any] = {
         "chosen_archetype": creative_options[0]["archetype"]["id"],
         "chosen_motif": creative_options[0]["hero_motif"]["id"],
+        "typography_voice": creative_options[0]["typography_voice"]["id"],
         "concept_name": creative_options[0]["color_harmony"]["id"],
         "color_harmony": creative_options[0]["color_harmony"],
         "archetype_guide": creative_options[0]["archetype"]["summary"],
         "motif_guide": creative_options[0]["hero_motif"]["summary"],
     }
+    fonts_available = _available_fonts_summary()
     try:
         pitch_prompt = json.dumps({
             "canvas": canvas_info,
             "brand": {"name": brand_info["name"], "palette": brand_info["palette"], "forbidden_grounds": brand_info["forbidden_grounds"], "logos": brand_info["logos"]},
             "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
             "has_backdrop": bg_path is not None,
-            "ready_assets": list(ready_assets.keys()),
+            "ready_assets": {k: {"kind": v.get("kind"), "width": v.get("width"), "height": v.get("height")} for k, v in ready_assets.items()},
+            "fonts_available": fonts_available,
             "has_qr": bool(qr_assets),
             "creative_options": creative_options,
         }, ensure_ascii=False)
@@ -935,6 +1016,7 @@ async def make_poster_freehand_async(
             "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
             "design_direction": design_direction,
             "creative_seed": creative_seed,
+            "fonts_available": fonts_available,
             "background_art": ({"path": str(bg_path), "calm_rectangles": (bg_art_map or {}).get("calm_rectangles_lowest_cost_for_each_size"),
                                 "subject_center_pt": (bg_art_map or {}).get("subject_center_pt")} if bg_path else None),
             "assets": ready_assets,

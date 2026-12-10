@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from poster_agent.spec import Box
 
@@ -35,19 +35,29 @@ def lum_array(arr: np.ndarray) -> np.ndarray:
     return 0.2126 * c[..., 0] + 0.7152 * c[..., 1] + 0.0722 * c[..., 2]
 
 
-def bg_luminances(img: Image.Image, box: Box, scale: float, text_rgb: tuple[int, int, int]) -> np.ndarray | None:
-    """Relative luminance of the pixels behind the text in `box` (pixels unlike the text colour); None if the box is empty."""
+def _bg_pixels(img: Image.Image, box: Box, scale: float, text_rgb: tuple[int, int, int]) -> np.ndarray | None:
+    """Extract true background RGB pixels inside `box`, excluding text glyphs and their 1px anti-aliased halo."""
     x0, y0, x1, y1 = pixel_box(box, scale, img.size)
     if x1 <= x0 or y1 <= y0:
         return None
-    px = np.array(img.convert("RGB").crop((x0, y0, x1, y1))).reshape(-1, 3).astype(np.float64)
-    dist = np.linalg.norm(px - np.array(text_rgb, dtype=np.float64), axis=1)
-    bg = px[dist > 60]
-    if len(bg) < 0.1 * len(px):
-        bg = px[dist > 30]
+    crop = np.array(img.convert("RGB").crop((x0, y0, x1, y1))).astype(np.float64)
+    dist = np.linalg.norm(crop - np.array(text_rgb, dtype=np.float64), axis=-1)
+    # Dilate text-matching mask by 1px so subpixel anti-aliased glyph edges don't count as bright/dark background patches.
+    halo = np.array(Image.fromarray((dist <= 85).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(3))) > 0
+    bg = crop[~halo]
     if len(bg) < 20:
-        bg = px
-    return lum_array(bg)
+        px = crop.reshape(-1, 3)
+        flat_dist = dist.reshape(-1)
+        bg = px[flat_dist > 30]
+        if len(bg) < 20:
+            bg = px
+    return bg
+
+
+def bg_luminances(img: Image.Image, box: Box, scale: float, text_rgb: tuple[int, int, int]) -> np.ndarray | None:
+    """Relative luminance of the pixels behind the text in `box` (pixels unlike the text colour); None if the box is empty."""
+    bg = _bg_pixels(img, box, scale, text_rgb)
+    return None if bg is None else lum_array(bg)
 
 
 def text_color_ratios(img: Image.Image, box: Box, scale: float, current_rgb: tuple[int, int, int],
@@ -81,23 +91,13 @@ def text_contrast(img: Image.Image, box: Box, scale: float, text_rgb: tuple[int,
     Background pixels = those clearly unlike the text colour (anti-aliased edge pixels are ignored). The ratio is taken
     against the 10th/90th percentile background luminance, so a gradient or busy patch fails where it is worst.
     """
-    x0, y0, x1, y1 = pixel_box(box, scale, img.size)
-    if x1 <= x0 or y1 <= y0:
+    lum = bg_luminances(img, box, scale, text_rgb)
+    if lum is None:
         return {"ratio": None, "bg_std": None, "bg_pixels": 0}
-    px = np.array(img.convert("RGB").crop((x0, y0, x1, y1))).reshape(-1, 3).astype(np.float64)
-    dist = np.linalg.norm(px - np.array(text_rgb, dtype=np.float64), axis=1)
-    bg = px[dist > 60]
-    if len(bg) < 0.1 * len(px):  # text fills the box: fall back to everything not text-coloured
-        bg = px[dist > 30]
-    if len(bg) < 20:
-        # Nearly every pixel is text-coloured: the text is the same colour as what is behind it (invisible). Measure against
-        # everything so this is reported as ~1:1 instead of being silently skipped.
-        bg = px
-    lum = lum_array(bg)
     lt = rel_luminance(text_rgb)
     lo, hi = float(np.percentile(lum, 10)), float(np.percentile(lum, 90))
     return {"ratio": min(contrast_ratio(lt, lo), contrast_ratio(lt, hi)), "bg_std": float(lum.std()),
-            "bg_pixels": int(len(bg)), "bg_median_lum": float(np.median(lum))}
+            "bg_pixels": int(len(lum)), "bg_median_lum": float(np.median(lum))}
 
 
 def ring_strips(box: Box, clear: float, canvas_w: float, canvas_h: float, gap: float = 2.0) -> list[Box]:

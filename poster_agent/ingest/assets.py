@@ -19,6 +19,7 @@ KIND_PREFIXES = {
     "partner": AssetKind.partner_logo, "sponsor": AssetKind.partner_logo,
     "photo": AssetKind.photo, "event": AssetKind.photo, "texture": AssetKind.texture,
     "bg": AssetKind.background, "backdrop": AssetKind.background, "background": AssetKind.background,
+    "hero": AssetKind.generated_hero, "cutout": AssetKind.generated_hero,
 }
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MIN_SIDE_PX = 600  # below this a photo will look soft at poster size; reported as a warning

@@ -7,7 +7,14 @@ from pathlib import Path
 
 from PIL import Image
 
-from poster_agent.freehand import TOOLS, _brief_urls, _evaluate_render, _sample_creative_directions, _suggested_icons
+from poster_agent.freehand import (
+    TOOLS,
+    _available_fonts_summary,
+    _brief_urls,
+    _evaluate_render,
+    _sample_creative_directions,
+    _suggested_icons,
+)
 from poster_agent.ingest import Brief, scan_assets
 from poster_agent.llm.ollama_agent import OllamaVisionLLM, ToolResult
 from poster_agent.spec import AssetKind, CanvasSpec
@@ -123,7 +130,7 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
     png = tmp_path / "poster.png"
     Image.new("RGB", (round(canvas.width * canvas.export_scale), round(canvas.height * canvas.export_scale)), (20, 30, 60)).save(png)
     svg = tmp_path / "poster.svg"
-    svg.write_text('<svg><text>Physics &amp; CS</text></svg>', encoding="utf-8")
+    svg.write_text('<svg><text>Physics &amp; CS</text><text>SCAN TO REGISTER</text></svg>', encoding="utf-8")
     brief = Brief(brand="_example", event_title="Physics & CS")
     info = {
         "layers": [
@@ -144,18 +151,30 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
 def test_scan_assets_recognizes_bg_prefix(tmp_path):
     bg = tmp_path / "bg__track_sunset.png"
     Image.new("RGB", (800, 1200), (15, 25, 45)).save(bg)
+    cutout = tmp_path / "cutout__robot_arm.png"
+    Image.new("RGBA", (600, 600), (0, 0, 0, 0)).save(cutout)
+    hero = tmp_path / "hero__lamp.png"
+    Image.new("RGBA", (600, 600), (0, 0, 0, 0)).save(hero)
     inv = scan_assets(tmp_path)
     assert inv["bg_track_sunset"].kind == AssetKind.background
     assert inv["bg_track_sunset"].warnings == []
+    assert inv["cutout_robot_arm"].kind == AssetKind.generated_hero
+    assert inv["cutout_robot_arm"].warnings == []
+    assert inv["hero_lamp"].kind == AssetKind.generated_hero
 
 
-def test_creative_directions_and_suggested_icons():
+def test_creative_directions_fonts_and_suggested_icons():
     seed1, opts1 = _sample_creative_directions(seed=42)
     seed2, opts2 = _sample_creative_directions(seed=42)
     assert seed1 == seed2 == 42
     assert opts1 == opts2 and len(opts1) == 3
     assert len({o["archetype"]["id"] for o in opts1}) == 3
     assert len({o["hero_motif"]["id"] for o in opts1}) == 3
+    assert len({o["typography_voice"]["id"] for o in opts1}) == 3
+
+    fonts = _available_fonts_summary()
+    assert "Montserrat" in fonts and "ExtraBold" in fonts["Montserrat"]
+    assert "Georgia" in fonts and "Bold" in fonts["Georgia"]
 
     b = Brief(brand="kct", event_title="SPORTS MEET", extra_lines=["ATHLETICS", "FOOTBALL"])
     icons = _suggested_icons(b)
