@@ -126,7 +126,7 @@ Return ONE JSON object:
 LAYOUT_PLAN_SYSTEM = """You see the generated art and its busyness map. Plan zones in percent of the canvas (0..100).
 One focal point, then second and third tiers. Info order: what, when, where, how to join.
 Title at least 3x body size. Hold one or two alignment axes. Put text in calm areas or give it a deliberate relationship to the subject (aligned to its edge, wrapped around it, or over a planned scrim). Whitespace is an element. Do not draw. Do not reuse recent layouts.
-Keep all text zones inside safe_box_pct, below the top logo header zone (y >= 15%), and clear of the bottom-right QR zone if has_qr is true.
+Keep all text zones inside safe_box_pct, below the top logo header zone (y >= 15%), and clear of the bottom-right QR zone if has_qr is true. Give `title` h >= 20% and `details` h >= 18% so multi-line text never overflows its planned zone.
 
 Return JSON only:
 {
@@ -148,9 +148,9 @@ DESIGNER_SYSTEM_V2 = """You are a senior graphic designer building the committed
 The layout plan and the logo/QR/background are already placed and locked. Do not redesign, move, or delete them; style and refine inside the planned zones.
 Principles (apply with judgement):
 - One focal point; hierarchy by large size and weight differences (title >= 3x body).
-- Readable at 3 metres (title, date, image must survive; labels >= 20pt, body 28-36pt, hero 110-175pt).
-- Two type voices at most; hold alignment axes.
-- Whitespace over decoration; each decorative element must earn its place and the total may not exceed decoration_budget.
+- Readable at 3 metres (title, date, image must survive; labels >= 20pt, body 26-32pt, hero title MUST be 115-150pt so title_to_body_ratio >= 3.2 and empty dead space stays <= 28% / largest region <= 15%).
+- Two type voices at most; hold alignment axes; place each text block cleanly inside its `layout_plan.zones` box with >= 14pt vertical gap between stacked blocks so bounding boxes never overlap.
+- Whitespace over decoration; each decorative element must earn its place and the total may not exceed `decoration_budget` (if `decoration_budget == 0`, draw ZERO rules, lines, or decorative shapes — use `header_logo_strip` and `scrim_*` only).
 - Text relates to the art (inside calm zones, aligned to subject edges, or over soft linear scrims).
 Each turn after check_and_preview, before editing, write 4 lines:
 focal point? does the title dominate? what can I remove? does it express the concept?

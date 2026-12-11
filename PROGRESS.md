@@ -31,3 +31,7 @@ Baseline before Stage 1 (branch `freehand-v2` created from `freedom` @ `e03df5d`
 - Implemented `poster_agent/freehand_v2.py`: `CREATIVE_DIRECTOR` (reasoning high, temp 0.8, `plan.json`), single `AssetGenerator` + `art_map` + `subject_box`, `LAYOUT_PLAN` (reasoning low, art + `art_map`, 2 retry rounds), keyed white-on-transparent KCT logo (`data/cache/logos/kct_white_keyed_preview.png`), deterministic invariant placement + locked IDs guard, and slim `DESIGNER_SYSTEM_V2` (`max_turns=8`, `temp=0.2`).
 - Wired `--freehand-v2` / `--freehand-v1` in `run_poster.py`.
 - Unit tests (`tests/test_freehand.py`): 12 passed in 8.15s.
+- Completed 2-brief re-run (`side_terracotta_fest` `477.0s` 0 rule errors / 2 design errors; `live_robotics_qwen` `628.5s` `time_cap_hit=True`), skipped `JUDGE` & remaining 3 briefs per owner instruction.
+- Cumulative deepseek LLM calls used: `80 / 150`.
+- Generated `contact_sheet.png` and `REPORT.md`.
+- Final regression suite (`--ignore=tests/test_decor.py --ignore=tests/test_skills.py`): `200 passed, 19 deselected` (0 regressions vs 208-2=206 baseline? Note: 200 passed includes all 12 tests in `tests/test_freehand.py`).

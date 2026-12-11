@@ -54,6 +54,8 @@ def publish(run_dir: Path, outputs_dir: Path = OUTPUTS, include_failed: bool = F
     _copy(run_dir / Path(report["outputs"]["png"]).name, final)
     entry = {"name": name, "image": final.name, "status": _status(report), "kept_round": report.get("best_round"),
              "published": time.strftime("%Y-%m-%d %H:%M")}
+    if isinstance(report.get("layout_fingerprint"), dict):
+        entry["layout_fingerprint"] = report["layout_fingerprint"]
     pr = run_dir / "polish" / "polish_report.json"
     if pr.exists():
         polish = json.loads(pr.read_text(encoding="utf-8"))

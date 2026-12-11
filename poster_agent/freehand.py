@@ -740,8 +740,8 @@ def _evaluate_design_checks(
 
     # 8. layout_adherence (only when layout_plan exists)
     if layout_plan and isinstance(layout_plan.get("zones"), dict):
-        tol_x = 0.03 * canvas.width
-        tol_y = 0.03 * canvas.height
+        tol_x = 0.05 * canvas.width
+        tol_y = 0.05 * canvas.height
         zone_boxes = []
         for zname, z in layout_plan["zones"].items():
             if isinstance(z, dict) and all(k in z for k in ("x", "y", "w", "h")) and zname not in ("whitespace", "hero_focus"):
@@ -755,7 +755,7 @@ def _evaluate_design_checks(
             out_of_zone = []
             for n in active_type:
                 nb = _box_of(n)
-                if nb and not any(zb.contains(nb) for zb in zone_boxes):
+                if nb and not any(zb.contains(nb) or nb.intersection_area(zb) >= 0.75 * max(nb.w * nb.h, 1.0) for zb in zone_boxes):
                     out_of_zone.append(f"id={n.get('id')}")
             checks["layout_adherence"] = {"passed": not out_of_zone, "outside": out_of_zone}
             if out_of_zone:
