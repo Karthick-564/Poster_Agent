@@ -475,3 +475,41 @@ def test_tokenharbor_forced_checkpoint_after_mutating_turn(tmp_path, monkeypatch
     assert llm.turn_logs[0]["forced_checkpoint"] is True
     assert llm.turn_logs[0]["reasoning_chars"] == len("placing items")
     assert llm.turn_logs[0]["tool_arg_chars"] == len('{"steps": []}')
+
+
+def test_freehand_v2_validation_keyed_logo_and_locked_ids(tmp_path):
+    from poster_agent.freehand_v2 import (
+        _keyed_white_logo,
+        _locked_ids_in_call,
+        _validate_concept,
+        _validate_layout_plan,
+    )
+
+    brand = load_brand("kct")
+    canvas = CanvasSpec.from_format("story", brand.safe_margin_pct)
+    b = Brief(brand="kct", event_title="AARAMBH", meaning_hint="New beginnings in Sanskrit")
+    assert all(k != "meaning_hint" for k, _ in b.required_fields())
+
+    bad_concept = {
+        "genre": "cultural_fest",
+        "ground_tone": "dark",
+        "palette_hexes": ["#1e2842", "#ffffff"],
+        "background_art": {"description": "bright stage with letters AARAMBH", "subject": "lamp"},
+    }
+    c, errs = _validate_concept(bad_concept, brand, has_supplied_bg=False)
+    assert c is None and any("forbidden" in e for e in errs)
+
+    bad_lp = {"alignment_axis": "left", "title_to_body_ratio": 2.0, "zones": {"title": {"x": 5, "y": 5, "w": 90, "h": 20}}}
+    lp, lerrs = _validate_layout_plan(bad_lp, canvas, None)
+    assert lp is None and any("3.0" in e for e in lerrs)
+
+    assert _locked_ids_in_call("vc_command", {"command": "edit.clear", "params": {"ids": [2]}}, {1, 2, 3}) == [2]
+    assert _locked_ids_in_call("vc_batch", {"steps": [{"id": "object.move", "params": {"ids": [3]}}]}, {1, 2, 3}) == [3]
+
+    rect_logo = Path("brands/kct/logos/rectangle.png")
+    keyed = _keyed_white_logo(rect_logo, "#1e2942")
+    assert keyed.exists()
+    with Image.open(keyed) as kim:
+        assert kim.mode == "RGBA"
+        assert kim.getpixel((0, 0))[3] == 0  # corner plate keyed out to transparent
+    assert Path("data/cache/logos/kct_white_keyed_preview.png").exists()

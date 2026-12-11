@@ -24,3 +24,10 @@ Baseline before Stage 1 (branch `freehand-v2` created from `freedom` @ `e03df5d`
 - Added `ArtMap.subject_box()` (`poster_agent/analysis.py`) and exposed `subject_box` in `art_map()` (`poster_agent/agent_tools/poster_tools.py`).
 - Added `_evaluate_design_checks()` (8 additive design checks + `design_score`) to `poster_agent/freehand.py` without modifying existing rule checks.
 - Calibrated on the 10 published posters into `docs/calibration.md` and backfilled `data/fingerprints.json` (0 LLM calls used in Stage 2; cumulative `30 / 150`).
+
+### Stage 3: Concept-First Pipeline (3.1 - 3.8)
+- Added `meaning_hint` to `Brief` & `EXTRACT_SYSTEM` (`poster_agent/ingest/brief.py`).
+- Created 5 genre skills (`skills/freehand/{cultural_fest,technical_talk,workshop,formal_lecture,sports}.md`, 300-500 words each).
+- Implemented `poster_agent/freehand_v2.py`: `CREATIVE_DIRECTOR` (reasoning high, temp 0.8, `plan.json`), single `AssetGenerator` + `art_map` + `subject_box`, `LAYOUT_PLAN` (reasoning low, art + `art_map`, 2 retry rounds), keyed white-on-transparent KCT logo (`data/cache/logos/kct_white_keyed_preview.png`), deterministic invariant placement + locked IDs guard, and slim `DESIGNER_SYSTEM_V2` (`max_turns=8`, `temp=0.2`).
+- Wired `--freehand-v2` / `--freehand-v1` in `run_poster.py`.
+- Unit tests (`tests/test_freehand.py`): 12 passed in 8.15s.

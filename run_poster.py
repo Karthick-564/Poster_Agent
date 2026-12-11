@@ -123,6 +123,8 @@ def main() -> None:
     ap.add_argument("--publish", action="store_true", help="copy the final image of an existing run folder (runs/<name>) to outputs/")
     ap.add_argument("--polish-only", action="store_true", help="polish an existing run folder (runs/<name>) without regenerating")
     ap.add_argument("--freehand", action="store_true", help="Option 2: multimodal LLM designs directly inside VectorCraft with no layout solver")
+    ap.add_argument("--freehand-v1", action="store_true", help="Explicitly run legacy --freehand v1")
+    ap.add_argument("--freehand-v2", action="store_true", help="Run concept-first --freehand v2 pipeline")
     ap.add_argument("--max-turns", type=int, default=8, help="with --freehand: max tool-calling turns")
     ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
     ap.add_argument("--provider", choices=["auto", "gemini", "tokenharbor", "openrouter", "ollama"], default="auto",
@@ -136,7 +138,7 @@ def main() -> None:
         if text.startswith("@"):
             text = Path(text[1:]).read_text(encoding="utf-8")
         extract_llm = None
-        if args.freehand:
+        if args.freehand or args.freehand_v1 or args.freehand_v2:
             from poster_agent.freehand import _pick_freehand_llm
             extract_llm = _pick_freehand_llm(model=args.vlm_model, provider=args.provider)
         args.folder = brief_from_prompt(text, args.brand, args.fmt, args.name, llm=extract_llm)
@@ -163,10 +165,15 @@ def main() -> None:
     comfy = None if args.no_gen else ComfyClient()
     out = (ROOT / args.runs_dir) / folder.name
     watch = WatchConfig(port=args.port, pace=args.pace) if args.watch else None
-    if args.freehand:
-        from poster_agent.freehand import make_poster_freehand
-        fres = make_poster_freehand(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
-                                    provider=args.provider, max_turns=args.max_turns, seed=args.seed, watch=watch, name=folder.name)
+    if args.freehand_v2 or args.freehand or args.freehand_v1:
+        if args.freehand_v2 and not args.freehand_v1:
+            from poster_agent.freehand_v2 import make_poster_freehand_v2
+            fres = make_poster_freehand_v2(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
+                                           provider=args.provider, max_turns=args.max_turns, watch=watch, name=folder.name)
+        else:
+            from poster_agent.freehand import make_poster_freehand
+            fres = make_poster_freehand(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
+                                        provider=args.provider, max_turns=args.max_turns, seed=args.seed, watch=watch, name=folder.name)
         for g in fres.generated:
             print(f"generated {g.kind}: {g.model} seed={g.seed} {g.seconds:.0f}s cached={g.cached} -> {g.path}")
         for n in fres.notes:
@@ -175,6 +182,8 @@ def main() -> None:
         print("RESULT:", "PASSED" if fres.passed else "NOT PASSED", "->", fres.png)
         for e in fres.checks.get("errors", []):
             print("  ERROR:", e)
+        for de in fres.checks.get("design_errors", []):
+            print("  DESIGN ERROR:", de)
         for w in fres.checks.get("warnings", []):
             print("  WARN:", w)
         if fres.final_summary:

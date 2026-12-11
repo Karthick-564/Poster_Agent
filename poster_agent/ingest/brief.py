@@ -44,6 +44,7 @@ class Brief(BaseModel):
     cta: str | None = None
     extra_lines: list[str] = Field(default_factory=list)
     style_notes: str | None = None  # free-form mood/audience hints for the planner (never printed)
+    meaning_hint: str | None = None  # optional cultural/conceptual meaning hint (never printed)
 
     def text_fields(self) -> list[tuple[str, str]]:
         """(field path, text) for every printable string in the brief."""
@@ -65,7 +66,7 @@ class Brief(BaseModel):
 
     def required_fields(self) -> list[tuple[str, str]]:
         """Fields that must appear on the poster (everything the requester gave us)."""
-        return [(p, t) for p, t in self.text_fields() if not p.startswith("style")]
+        return [(p, t) for p, t in self.text_fields() if not p.startswith(("style", "meaning"))]
 
     def asset_ids(self) -> set[str]:
         ids = set(self.partner_assets) | set(self.photo_assets)
@@ -86,6 +87,7 @@ Rules:
 - Split into the fields of the schema. Put each speaker/guest's name in `name` and their designation lines in `lines`.
 - `asset` / `partner_assets` / `photo_assets` hold file ids ONLY when the message names the file; otherwise leave empty.
 - `style_notes` may hold the requester's mood/style wishes (it is never printed on the poster).
+- `meaning_hint` may hold cultural, linguistic, or thematic context explaining what the event name means (never printed).
 Return one JSON object matching the schema."""
 
 

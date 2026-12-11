@@ -766,7 +766,8 @@ def _evaluate_design_checks(
 
 def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, canvas: CanvasSpec,
                      info: dict[str, Any], *, has_bg_art: bool, design_direction: dict[str, Any] | None = None,
-                     layout_plan: dict[str, Any] | None = None, bg_art_map: dict[str, Any] | None = None) -> dict[str, Any]:
+                     layout_plan: dict[str, Any] | None = None, bg_art_map: dict[str, Any] | None = None,
+                     is_keyed_logo: bool = False) -> dict[str, Any]:
     """Run real measured checks on the exported PNG + SVG + VectorCraft doc_inspect."""
     img = Image.open(png).convert("RGB")
     scale = img.width / canvas.width
@@ -895,33 +896,38 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
                 if nb and nb.intersection_area(logo_clear) > 1.0:
                     errors.append(f"logo clear-space violation ({clear_pt:.0f}pt): text id={n.get('id')} overlaps logo zone (move text below y={lb.bottom + clear_pt:.0f})")
                     break
-            # Check solid-field logo box seam: if dark logo corners sit directly on a darker/differently tinted dark ground without a matching plate band
-            first_logo_meta = next((v for v in brand.logos.values() if v.solid_field), None)
-            plate_hex = _logo_plate_hex(ROOT / first_logo_meta.path) if first_logo_meta else None
-            if plate_hex and lb.y > 4:
-                pr, pg, pb = pixels.hex_rgb(plate_hex)
-                plate_lum = pixels.rel_luminance((pr, pg, pb))
-                if plate_lum < 0.20:
-                    ring_samples: list[tuple[int, int, int]] = []
-                    lx0, ly0 = max(0, round(lb.x * scale) - 4), max(0, round(lb.y * scale) - 4)
-                    lx1, ly1 = min(img.width - 1, round(lb.right * scale) + 4), min(img.height - 1, round(lb.bottom * scale) + 4)
-                    for px_x in range(lx0, lx1, max(1, (lx1 - lx0) // 12)):
-                        ring_samples.append(img.getpixel((px_x, ly1)))
-                    for px_y in range(ly0, ly1, max(1, (ly1 - ly0) // 8)):
-                        ring_samples.append(img.getpixel((lx1, px_y)))
-                    if ring_samples:
-                        mr = sorted(c[0] for c in ring_samples)[len(ring_samples) // 2]
-                        mg = sorted(c[1] for c in ring_samples)[len(ring_samples) // 2]
-                        mb = sorted(c[2] for c in ring_samples)[len(ring_samples) // 2]
-                        out_lum = pixels.rel_luminance((mr, mg, mb))
-                        delta = max(abs(mr - pr), abs(mg - pg), abs(mb - pb))
-                        if out_lum < 0.20 and delta > 14:
-                            errors.append(
-                                f"logo box seam visible ({plate_hex} logo over darker/tinted pixels rgb({mr},{mg},{mb})): "
-                                f"draw a full-width top header band filled with linear gradient from solid {plate_hex} "
-                                f"(offset 0.0..0.65, opacity 1.0) fading to opacity 0.0 (offset 1.0) behind the logo, "
-                                f"or place the logo on a crisp #ffffff header/card"
-                            )
+            # Check solid-field logo box seam (or contrast for keyed white-on-transparent logo)
+            if is_keyed_logo:
+                m_logo = pixels.text_contrast(img, lb, scale, (255, 255, 255))
+                if m_logo["ratio"] is not None and m_logo["ratio"] < 3.0:
+                    errors.append(f"keyed white logo contrast too low ({m_logo['ratio']:.2f}:1 < 3.0:1 against background)")
+            else:
+                first_logo_meta = next((v for v in brand.logos.values() if v.solid_field), None)
+                plate_hex = _logo_plate_hex(ROOT / first_logo_meta.path) if first_logo_meta else None
+                if plate_hex and lb.y > 4:
+                    pr, pg, pb = pixels.hex_rgb(plate_hex)
+                    plate_lum = pixels.rel_luminance((pr, pg, pb))
+                    if plate_lum < 0.20:
+                        ring_samples: list[tuple[int, int, int]] = []
+                        lx0, ly0 = max(0, round(lb.x * scale) - 4), max(0, round(lb.y * scale) - 4)
+                        lx1, ly1 = min(img.width - 1, round(lb.right * scale) + 4), min(img.height - 1, round(lb.bottom * scale) + 4)
+                        for px_x in range(lx0, lx1, max(1, (lx1 - lx0) // 12)):
+                            ring_samples.append(img.getpixel((px_x, ly1)))
+                        for px_y in range(ly0, ly1, max(1, (ly1 - ly0) // 8)):
+                            ring_samples.append(img.getpixel((lx1, px_y)))
+                        if ring_samples:
+                            mr = sorted(c[0] for c in ring_samples)[len(ring_samples) // 2]
+                            mg = sorted(c[1] for c in ring_samples)[len(ring_samples) // 2]
+                            mb = sorted(c[2] for c in ring_samples)[len(ring_samples) // 2]
+                            out_lum = pixels.rel_luminance((mr, mg, mb))
+                            delta = max(abs(mr - pr), abs(mg - pg), abs(mb - pb))
+                            if out_lum < 0.20 and delta > 14:
+                                errors.append(
+                                    f"logo box seam visible ({plate_hex} logo over darker/tinted pixels rgb({mr},{mg},{mb})): "
+                                    f"draw a full-width top header band filled with linear gradient from solid {plate_hex} "
+                                    f"(offset 0.0..0.65, opacity 1.0) fading to opacity 0.0 (offset 1.0) behind the logo, "
+                                    f"or place the logo on a crisp #ffffff header/card"
+                                )
 
     # 6. Non-background image / QR overlap & generated-background placement checks
     placed_images = [n for n in nodes if n.get("kind") == "Image" and n.get("visible") is not False and _box_of(n) is not None]
