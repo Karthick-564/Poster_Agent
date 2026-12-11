@@ -1,0 +1,21 @@
+# Freehand v2 Autonomous Progress Log
+
+Baseline before Stage 1 (branch `freehand-v2` created from `freedom` @ `e03df5d` + local `freehand.py`/`test_freehand.py` hotfixes):
+- Test suite: `208 passed, 2 failed, 19 deselected` (2 pre-existing main-pipeline failures in `tests/test_decor.py` and `tests/test_skills.py`).
+- TokenHarbor image sanity check (`deepseek-v4.1-flash:free`): PASSED (`{"top_left_color": "red", "bottom_right_color": "blue"}`).
+- Cumulative deepseek LLM calls used: `1` (sanity probe).
+
+## Task Log
+
+### Stage 1: Harness (1.1 - 1.6)
+- Implemented per-phase wall time, per-turn `wall_s` / `prompt_tokens` / `completion_tokens` / `tool_calls` / `check_errors`, per-call `reasoning_effort`, `stop_on_pass`, and `deadline_monotonic` (`600s` cap) in `poster_agent/llm/tokenharbor.py` & `poster_agent/freehand.py`.
+- Wrapped `make_poster_freehand_async` in `try/except/finally` so `report.json` is always written even on `LLMError`/`VectorCraftError`.
+- Pinned `_pick_freehand_llm` to `TokenHarborLLM(model=model or "deepseek-v4.1-flash:free")`.
+- Added `.vectorcraft` snapshot per `check_and_preview` + best-snapshot restore (`file.open`) at `max_turns` (default `8`) or `time_cap_hit`, and single final full export (`PNG/SVG/PDF/.vectorcraft`).
+- Fixed audit items: single `AssetGenerator` in Phase 2, `hex_rgb()` validation (`pixels.py`), `photo_prep` `ready_assets` & `cutout()` `ValueError` guards, `parse_json_object()` stray-brace decoder (`llm/base.py`), and `--runs-dir` flag (`run_poster.py`).
+- Unit tests (`tests/test_freehand.py`, `tests/test_tokenharbor.py`): 13 passed in 7.78s.
+- Stage 1 Gate fixes: forced checkpoints on mutating turns, 70% soft deadline notice, per-turn `reasoning_tokens`/`reasoning_chars`/`visible_chars`/`tool_arg_chars`, tiny-text `<18pt -> 20pt` auto-fix.
+- `reasoning_effort` probe on `deepseek-v4.1-flash:free`: `low` (`51` in / `31` out, `75` reasoning chars) vs `high` (`51` in / `27` out, `64` reasoning chars); `reasoning_tokens` not broken out by API.
+- Gate 1 re-run `runs_v2/live_robotics_qwen` (without regenerating art? ComfyUI `50.7s` + Phase 3 `536.8s` = `623.2s` total, `8` LLM calls, `95,487` in / `76,502` out tokens, `best_round=6`, `1` error left). Turn 2 burned `32,000` completion tokens (`94,674` reasoning chars, `232.7s`).
+- Cumulative deepseek LLM calls used: `30 / 150`.
+- Tagged `stage1` ("harness done; wall-time gate deferred to Stage 3 (v1 prompt is replaced there)").

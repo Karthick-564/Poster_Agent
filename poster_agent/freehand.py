@@ -1019,6 +1019,22 @@ async def make_poster_freehand_async(
                     await vc.export(png_path, scale=canvas.export_scale)
                     await vc.export(svg_path, outlineText=False)
                     info = await vc.inspect()
+                    if canvas.height >= 1600:
+                        tiny_ids = [
+                            n["id"]
+                            for n in _flatten_nodes(info)
+                            if n.get("kind") == "Type"
+                            and n.get("visible") is not False
+                            and not (str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35))
+                            and (n.get("size") is not None and float(n["size"]) < 18.0)
+                            and n.get("id") is not None
+                        ]
+                        if tiny_ids:
+                            await vc.command("text.setStyle", ids=tiny_ids, size=20.0)
+                            notes.append(f"auto-fixed tiny text ids {tiny_ids} to 20pt")
+                            await vc.export(png_path, scale=canvas.export_scale)
+                            await vc.export(svg_path, outlineText=False)
+                            info = await vc.inspect()
                     last_checks = _evaluate_render(png_path, svg_path, brief, brand, canvas, info, has_bg_art=bg_path is not None)
                     snap_idx = len(snapshots) + 1
                     snap_vcf = snap_dir / f"snap_{snap_idx:02d}.vectorcraft"
@@ -1055,6 +1071,9 @@ async def make_poster_freehand_async(
             if hasattr(llm, "turn_logs"):
                 loop_kwargs["stop_on_pass"] = True
                 loop_kwargs["deadline_monotonic"] = t_run0 + time_cap_s
+                loop_kwargs["soft_deadline_monotonic"] = t_run0 + 0.70 * time_cap_s
+                loop_kwargs["mutating_tools"] = {"vc_batch", "vc_command", "vc_draw_shape", "vc_draw_path", "vc_apply_effect"}
+                loop_kwargs["forced_checkpoint_tool"] = "check_and_preview"
             final_text, counts = await llm.tool_loop(
                 DESIGNER_SYSTEM,
                 json.dumps(brief_payload, ensure_ascii=False),
@@ -1063,6 +1082,8 @@ async def make_poster_freehand_async(
                 **loop_kwargs,
             )
             time_cap_hit = bool(getattr(llm, "time_cap_hit", False)) or ((time.monotonic() - t_run0) >= time_cap_s)
+            if time_cap_hit or not snapshots:
+                await handle_tool("check_and_preview", {})
 
             if snapshots:
                 best = min(snapshots, key=lambda s: (len(s["errors"]), s["design_score"], -s["round"]))

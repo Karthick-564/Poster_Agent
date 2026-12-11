@@ -404,3 +404,74 @@ def test_freehand_restores_best_snapshot_on_max_turns(tmp_path, monkeypatch):
     res = asyncio.run(make_poster_freehand_async(brief, brand, {}, tmp_path, comfy=None, max_turns=2))
     assert res.best_round == 1
     assert len(opened_paths) == 1 and opened_paths[0].endswith("snap_01.vectorcraft")
+
+
+def test_tokenharbor_forced_checkpoint_after_mutating_turn(tmp_path, monkeypatch):
+    from poster_agent.llm.tokenharbor import TokenHarborLLM
+
+    png = tmp_path / "p.png"
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(png)
+    replies = [
+        {
+            "usage": {"prompt_tokens": 100, "completion_tokens": 40},
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "placing items",
+                    "tool_calls": [{"id": "c1", "function": {"name": "vc_batch", "arguments": '{"steps": []}'}}],
+                }
+            }],
+        },
+        {
+            "usage": {"prompt_tokens": 120, "completion_tokens": 15},
+            "choices": [{"message": {"role": "assistant", "content": "Done."}}],
+        },
+    ]
+
+    class FakeResp:
+        is_success = True
+        status_code = 200
+
+        def __init__(self, payload):
+            self._p = payload
+
+        def json(self):
+            return self._p
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            return FakeResp(replies.pop(0))
+
+    monkeypatch.setenv("TOKENHARBOR_API_KEY", "test-key")
+    monkeypatch.setattr("poster_agent.llm.tokenharbor.httpx.AsyncClient", FakeClient)
+    llm = TokenHarborLLM(model="deepseek-v4.1-flash:free")
+    called: list[str] = []
+
+    async def handler(name: str, args: dict) -> ToolResult:
+        called.append(name)
+        if name == "check_and_preview":
+            return ToolResult(json.dumps({"passed": False, "errors": ["err x"]}), images=[png])
+        return ToolResult('{"ok": true}')
+
+    text, counts = asyncio.run(
+        llm.tool_loop(
+            "SYS", "USER", TOOLS, handler, max_turns=4,
+            mutating_tools={"vc_batch"}, forced_checkpoint_tool="check_and_preview",
+            log_path=tmp_path / "agent.log",
+        )
+    )
+    assert called == ["vc_batch", "check_and_preview"]
+    assert counts["check_and_preview"] == 1
+    assert llm.turn_logs[0]["forced_checkpoint"] is True
+    assert llm.turn_logs[0]["reasoning_chars"] == len("placing items")
+    assert llm.turn_logs[0]["tool_arg_chars"] == len('{"steps": []}')
