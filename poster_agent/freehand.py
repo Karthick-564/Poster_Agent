@@ -998,7 +998,7 @@ async def make_poster_freehand_async(
     comfy: ComfyClient | None = None,
     model: str | None = None,
     provider: str = "auto",
-    max_turns: int = 8,
+    max_turns: int = 18,
     seed: int | None = None,
     watch: WatchConfig | None = None,
     name: str = "poster",

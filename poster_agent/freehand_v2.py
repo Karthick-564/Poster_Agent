@@ -160,7 +160,7 @@ HARD GUARDRAILS
 2. INSTITUTION LOGO: Place unaltered inside `safe_box` with >= `clear_space_pt` margin from edges and other text/graphics. Follow `max_width_pct` and `max_height_pct`.
 3. LEGIBILITY & NO OVERLAP: All text inside `safe_box`, WCAG contrast >= 3.0 display (>= 24pt), >= 4.5 body. Keep `background_art` subject (`subject_center_pt`) unobstructed and place text in `calm_rectangles` or over soft scrims/cards. Never overlap text boxes (except an intentional ghosted/stroked watermark at `opacity <= 0.30`), QR codes, or cutouts.
 4. EDIT EXISTING OBJECTS — NEVER DUPLICATE: Modify via `text.setStyle`, `object.move`, `paint.setFill`, `effect.apply`, or `edit.clear` (`{"ids": [id]}`). Use raw characters (`&`, never `&amp;`).
-5. HARNESS CONTROLS STOPPING: The harness runs `check_and_preview()` automatically after mutating turns, stops when both rule and design checks pass, and restores the best snapshot at max_turns (8). Focus on clean typography and minimal edits.
+5. HARNESS CONTROLS STOPPING: The harness runs `check_and_preview()` automatically after mutating turns, stops when checks pass, and restores the best snapshot at max_turns (18). Focus on clean typography and minimal edits.
 
 VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt; y=0 is top)
 - `vc_batch` chains steps with `$N.id` (for `draw_shape`, `draw_path`, `text.create`) or `$N.ids.0` (ONLY for `file.place`). **Index `$N` is the 0-based index of the step in THAT batch.** Inside `vc_batch`, use step ids `"draw_shape"`, `"draw_path"`, `"apply_effect"`, `"effect.apply"`, `"file.place"`, `"text.create"`, `"text.setStyle"`, `"paint.setFill"`, `"paint.setStroke"`, `"object.setProps"`, `"edit.clear"`, `"object.arrange.bringToFront"`, `"object.arrange.sendToBack"` (NEVER `"vc_draw_shape"`/`"vc_draw_path"`/`"object.toBack"`, and NEVER guess IDs in `vc_inspect(ids=[...])` — use `vc_inspect(depth=1)` or `kind="Type"`). Never re-place a second `bg_art` later unless you call `object.arrange.sendToBack` immediately.
@@ -173,7 +173,7 @@ VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt;
   `{"id": "paint.setFill", "params": {"ids": ["$N.id"], "gradient": {"kind": "linear", "angle": 25, "stops": [{"offset": 0.0, "color": "#ffffff"}, {"offset": 0.55, "color": "#a7f3d0"}, {"offset": 1.0, "color": "#38bdf8"}]}}}`
   `{"id": "effect.apply", "params": {"ids": ["$N.id"], "effect": "stylize.dropShadow", "params": {"x": 0, "y": 6, "blur": 14, "opacity": 55, "color": "#090f1d"}}}`
 - Icons (`brands/icons/*.svg`): Ready vector `.svg` paths for event features & metadata are supplied in `icons` (or call `find_icon`). Place them with `file.place` (`"rect": [x, y, 28, 28]`). NOTE: these SVGs use dark black strokes — recolor the SVG `Group` stroke white with `"target": "contents"`: `{"id": "paint.setStroke", "params": {"ids": ["$N.ids.0"], "color": "#ffffff", "width": 2.2, "target": "contents"}}`!
-- Fast execution cadence (finish cleanly in 3-5 turns; max 8):
+- Fast execution cadence (finish cleanly in 3-6 turns; max 18):
   1. Turn 1: Measure all text blocks in one parallel batch (`measure_text`).
   2. Turn 2: Place cutouts (if any), scrims (name `scrim_*` or `card_*`), and all text inside the planned `zones` in 1 `vc_batch` call.
   3. Turn 3+: Inspect the automatic `check_and_preview()` output, write the 4 reflection lines, and apply minimal fixes until passed."""
@@ -398,7 +398,7 @@ async def make_poster_freehand_v2_async(
     comfy: ComfyClient | None = None,
     model: str | None = None,
     provider: str = "auto",
-    max_turns: int = 8,
+    max_turns: int = 18,
     watch: WatchConfig | None = None,
     name: str = "poster",
     time_cap_s: float | None = None,

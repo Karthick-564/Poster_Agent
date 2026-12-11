@@ -125,7 +125,7 @@ def main() -> None:
     ap.add_argument("--freehand", action="store_true", help="Option 2: multimodal LLM designs directly inside VectorCraft with no layout solver")
     ap.add_argument("--freehand-v1", action="store_true", help="Explicitly run legacy --freehand v1")
     ap.add_argument("--freehand-v2", action="store_true", help="Run concept-first --freehand v2 pipeline")
-    ap.add_argument("--max-turns", type=int, default=8, help="with --freehand: max tool-calling turns")
+    ap.add_argument("--max-turns", type=int, default=18, help="with --freehand: max tool-calling turns")
     ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
     ap.add_argument("--provider", choices=["auto", "gemini", "tokenharbor", "openrouter", "ollama"], default="auto",
                     help="with --freehand: agent provider (auto prefers Token Harbor, then Gemini, then Ollama)")
