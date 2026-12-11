@@ -8,8 +8,12 @@ from poster_agent.spec import Box
 
 
 def hex_rgb(h: str) -> tuple[int, int, int]:
-    h = h.lstrip("#")
-    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    if not isinstance(h, str):
+        raise ValueError(f"invalid hex color: {h!r}")
+    s = h.strip().lstrip("#")
+    if len(s) != 6 or not all(c in "0123456789abcdefABCDEF" for c in s):
+        raise ValueError(f"invalid hex color: {h!r}")
+    return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
 
 
 def rel_luminance(rgb) -> float:

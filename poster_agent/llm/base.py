@@ -46,13 +46,24 @@ def parse_json_object(text: str) -> dict:
     try:
         out = json.loads(text)
     except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start < 0 or end <= start:
-            raise LLMError(f"reply is not JSON: {text[:200]!r}") from None
-        try:
-            out = json.loads(text[start:end + 1])
-        except json.JSONDecodeError as e:
-            raise LLMError(f"reply is not valid JSON ({e}): {text[:200]!r}") from None
+        dec = json.JSONDecoder()
+        out = None
+        last_err: Exception | None = None
+        for idx, ch in enumerate(text):
+            if ch != "{":
+                continue
+            try:
+                cand, _ = dec.raw_decode(text, idx)
+            except json.JSONDecodeError as e:
+                last_err = e
+                continue
+            if isinstance(cand, dict):
+                out = cand
+                break
+        if out is None:
+            if "{" not in text:
+                raise LLMError(f"reply is not JSON: {text[:200]!r}") from None
+            raise LLMError(f"reply is not valid JSON ({last_err}): {text[:200]!r}") from None
     if not isinstance(out, dict):
         raise LLMError(f"expected a JSON object, got {type(out).__name__}")
     return out

@@ -13,6 +13,7 @@ import html
 import json
 import random
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,7 @@ Decide whether this event poster needs generated imagery (and/or framing/matting
 
 Rules:
 - Keep `background_art` null if a supplied `background` (`bg__*`) already appears in `asset_inventory`, or if a clean solid/gradient/vector composition suits the brief better (or if no generation is requested).
+- Match `tone` (`light` vs `dark`) and palette genuinely to the brief — do NOT default to dark navy backgrounds unless the event specifically asks for night/dusk/dark tech! For daytime, architecture, campus, craft, design, or wellness events, prefer bright sunlit paper/linen, warm sandstone/terracotta, or soft botanical light tones (`tone: "light"`).
 - If `background_art` is used: imagery only (objects, architecture, atmosphere, lighting). NEVER mention text, letters, typography,
   words, logos, brands, people, faces or students, and never use quotation marks or apostrophes.
 - Specify `composition` with clear calm space where poster typography will sit later (e.g. "focal hardware in the upper center,
@@ -115,11 +117,11 @@ def _logo_plate_hex(path: Path) -> str | None:
 
 
 _COMPOSITION_ARCHETYPES: list[dict[str, str]] = [
-    {"id": "gallery_inset_frame", "summary": "Full-bleed art/texture fills the outer canvas; a crisp elevated white/ivory inset card (#f8fafc, stylize.dropShadow) floats inside with generous margin so art frames all 4 edges."},
+    {"id": "gallery_inset_frame", "summary": "Full-bleed art/texture fills the outer canvas; a tall full-height crisp white/ivory inset card (#f8fafc, y=56..1864, stylize.dropShadow) OR top-title + lower-details split frames all 4 edges cleanly — NEVER shrink the card to just the bottom half!"},
     {"id": "airy_white_bottom_fade", "summary": "Crisp #ffffff/#f7fafc upper canvas with bold dominant display type and thin rules; photo/backdrop placed in the lower half with a tall linear #ffffff fade gradient covering its seam."},
     {"id": "split_curved_sheet", "summary": "Rich dark #1e2942 top hero zone carrying the blended logo and display title, meeting a tall rounded light sheet (radius 36, #ffffff) below with icon-badged highlights and dark footer band."},
     {"id": "duotone_wash_cutout", "summary": "Monotone or two-tone brand gradient wash (opacity 0.60-0.82) tinting full-bleed art + luminous radial glow, crisp hero cutout/subject, reversed accent hook bar, and stacked display title."},
-    {"id": "editorial_plaque_crest", "summary": "Light gallery paper (#f4f8fb) anchored by an elevated solid #1e2942 hero plaque (stylize.dropShadow) housing the logo cleanly, tracked uppercase kickers, and structured lower columns/strip."},
+    {"id": "editorial_plaque_crest", "summary": "Light gallery paper (#f4f8fb) anchored by a slim full-width #1e2942 top header bar or a compact tight-fitted rectangular crest plaque around the logo (zero hanging circles/arches), tracked uppercase kickers, and structured lower columns/strip."},
 ]
 
 _HERO_MOTIFS: list[dict[str, str]] = [
@@ -131,11 +133,11 @@ _HERO_MOTIFS: list[dict[str, str]] = [
 ]
 
 _COLOR_HARMONIES: list[dict[str, Any]] = [
+    {"id": "warm_terracotta_cream", "note": "Warm cream paper #fcf8f2, deep espresso ink #241715, burnt terracotta #c2410c, warm gold #d97706 (bright daytime paper ground)"},
+    {"id": "emerald_botanical_light", "note": "Crisp botanical ivory #f6fbf8, deep pine #0f3d39, emerald #059669, soft sage accent #85cebd (fresh light ground)"},
+    {"id": "electric_coral_editorial", "note": "Clean gallery white #ffffff, deep charcoal #182032, punchy vermilion-coral #e11d48 / #ea580c, soft mist #f1f5f9"},
+    {"id": "marigold_champagne", "note": "Warm champagne cream #fdf8ef, velvet plum-slate #23192d, rich marigold #d97706, deep teal #0f766e accent"},
     {"id": "deep_teal_cyan", "note": "Midnight navy #1e2842, cerulean #0e7490, luminous mint #85cebd, pale ice #f3f7fa"},
-    {"id": "marigold_festive", "note": "Velvet navy #1e2842, warm marigold #d99b26, champagne cream #fdf6e7, mint #85cebd highlight"},
-    {"id": "emerald_botanical", "note": "Deep forest teal #134e4a, fresh emerald #0d9488, mint #85cebd, crisp botanical white #f5fbf8"},
-    {"id": "coral_energetic", "note": "Slate navy #1e2842, energetic coral #e84855 / #ea580c accents, crisp white #ffffff, mist tint #f4f7fb"},
-    {"id": "industrial_amber", "note": "Deep charcoal navy #1c2434, brushed amber gold #eab308 / #d99b26 highlights, clean light steel #f8fafc"},
 ]
 
 
@@ -220,8 +222,8 @@ def _suggested_icons(brief: Brief) -> dict[str, str]:
 CONCEPT_SYSTEM = """You are a creative director pitching ONE bold, distinctive visual concept before layout execution begins.
 Three contrasting `creative_options` are supplied from the studio dice so different posters never look identical.
 Pick the option that best amplifies the brief (or boldly adapt one of its parts) while honoring `brand.forbidden_grounds` and asset availability:
-- Never repeat generic SaaS web-UI stacked translucent cards when bold graphic blocks, `gallery_inset_frame`, `airy_white_bottom_fade`, `split_curved_sheet`, or `editorial_plaque_crest` makes a truer studio poster!
-- Pair an expressive `typography_voice` (from `creative_options` / `fonts_available`) and plan any `generated_hero` / `cutout` subject at bold foreground scale (`35-55%` poster height) plus subtle graphic texture (dot matrix, dotted arc of small circles, or cropped halo).
+- Never repeat generic SaaS web-UI stacked translucent cards OR default every poster to dark navy `#1e2842`! Pick light cream, crisp paper, warm terracotta, botanical green, or rich dark tones strictly based on what makes the brief pop (while keeping any solid-field dark logo on an explicit top header strip or elevated white/navy crest).
+- Pair an expressive `typography_voice` (from `creative_options` / `fonts_available`), plan large legible typography (`110–175pt` hero, `28–36pt` body/details, `>= 20pt` labels — never tiny 12–16pt UI text!), fill the canvas confidently without >15% dead bands, and size any `generated_hero` / `cutout` bold (`35-55%` poster height).
 - Return ONE JSON object:
 {
   "chosen_archetype": str,
@@ -245,20 +247,20 @@ CRAFT & STUDIO QUALITY RULES (make every poster look custom-designed by a human 
 1. LOGO SEAMLESS INTEGRATION (CRITICAL — zero pasted-sticker seams):
    - Brand logos in `brand.logos` carry `solid_field: true` and `plate_hex` (e.g. `#1e2942`, dark navy box!). NEVER drop a dark navy logo box directly onto a bright photo, gradient, or darker sky (`#050a18`) where its rectangular border sticks out!
    - Either: (a) Draw a **full-width top header band filled with a vertical linear gradient starting SOLID `plate_hex` (`#1e2942`, `opacity: 1.0` across `offset 0.0..0.65` behind the whole logo) fading smoothly to `opacity: 0.0` at `offset 1.0`** — so the logo vanishes seamlessly into the band AND the band melts seamlessly into the art! Prefer `rectangle` (`3.08:1`) in this band.
-   - Or: (b) Use a crisp `#ffffff` / pale `#f4f8fb` poster or inset white editorial card (`stylize.dropShadow`) where the official institutional logo sits cleanly as a deliberate plaque/crest (with `stylize.dropShadow` optional ONLY on a framing rect behind it, never directly on the logo).
+   - Or: (b) On light/cream posters, NEVER draw oversized hanging circles, arch blobs, or extra empty space behind/below the logo! House it inside EITHER: a **slim full-width `plate_hex` (`#1e2942`) top header strip (`0..180pt` tall)**, OR a **compact tight-fitted rectangular corner tab (`max 24–28pt` padding around the logo, `radius: 0..10`, no dangling circle/arch)**, OR set `rectangle`/`quadrangle` cleanly inside a `#ffffff` editorial card.
 2. BLENDING, FADING & ATMOSPHERIC DEPTH (never hard edges between art and ground):
    - When using a `background_art` backdrop or photo:
      * **Light / Editorial Fade (`Swagatham` / `AI in Agriculture` style):** Place art in the lower or side canvas over `#ffffff`/`#f3f7fa`, then cover its top/side edge with a tall **linear fade scrim matching the ground** (`opacity 1.0 -> 0.0`) so photo and white paper melt together seamlessly.
      * **Gallery Inset Frame (`Electric Conclave` style):** Place rich texture/art full-bleed `[0,0,w,h]`, draw a dark tint or crisp keyline frame, and float an inset `#ffffff` (or `#f8fafc`) card with `stylize.dropShadow` (`blur: 18, opacity: 35`) for crisp typography while the art frames all 4 edges!
      * **Atmospheric Tinted Canvas (`Technology Day` / Cultural style):** Place dark/dusk art full-bleed, layer subtle **linear edge/band gradient washes** (`kind: "linear"`, `opacity 0.0 -> 0.78`), and keep crisp geometric rings (`fill: "none"`, `opacity: 14`) — NEVER use filled radial-gradient ellipses (they leave visible oval seams in VectorCraft) and avoid stacking dark translucent boxes!
-3. RICH HARMONIOUS COLOR BEYOND TWO FLAT HEXES:
-   - Anchor in `brand.palette` (`#1e2842`, `#85cebd`, `#705355`, `#ffffff`), and expand tastefully with harmonious tonal gradients & theme hues (deep midnight `#10182b`, sapphire `#0e4d7a`, vibrant cyan-teal `#0d8fa6` / `#2ec4b6`, pale mist `#f3f7fa`, warm gold `#d99b26` for cultural/celebration highlights). Honor `forbidden_grounds` (never use brand accent `#85cebd` as a full background).
-4. EXPRESSIVE MULTI-FONT TYPOGRAPHY (pick `{font, style}` directly from `fonts_available`):
+3. RICH HARMONIOUS COLOR BEYOND TWO FLAT HEXES (STOP defaulting to dark blue!):
+   - Only use dark `#1e2842` full-canvas backgrounds when `design_direction` is explicitly dark-mood; for light/warm/daytime concepts, build bright cream `#fcf8f2`, gallery `#ffffff`, botanical `#f6fbf8`, or warm terracotta/coral/emerald blocks (placing the `#1e2942` logo inside a clean top navy header bar or elevated crest plaque with clear margin). Honor `forbidden_grounds` (never use brand accent `#85cebd` as a full background).
+4. EXPRESSIVE, LARGE-SCALE STUDIO TYPOGRAPHY (pick `{font, style}` directly from `fonts_available`):
    - **Follow `design_direction.typography_voice`:** Pair contrasting fonts (`Georgia` Bold/Italic serif authority, `Impact` Regular tight condensed impact, `Bahnschrift` Bold, `Cambria` Bold, `Candara`, `Corbel`, `Barlow Condensed` Bold, `Montserrat` ExtraBold/Light) — NEVER invent unsupported font styles (note: `Impact` uses `Regular`; `Cambria` uses `Bold`).
-   - **Scale & Gradient Type:** Make the hero display wall-to-wall (`80-95%` safe width) and paint hero display titles with `paint.setFill` linear/diagonal gradient + subtle `stylize.dropShadow` when over art!
-   - **Layered Display Depth:** Combine contrasting voices: wide-tracked uppercase eyebrow (`tracking: 240`) flanked by hairline rules, dominant display hero, an optional **giant stroked/ghost watermark year or motif (`fill: "none"`, `stroke: "#85cebd"`, `opacity: 0.22`) layered behind the solid hero**, and a **reversed solid accent ribbon bar** for the key hook/subtitle/CTA!
-5. ANTI-UI-CARD POSTER CRAFT & GRAPHIC TEXTURE:
-   - **Ban SaaS UI boxes:** Do NOT stack rounded translucent boxes (`radius: 16..24` dark frosted containers with vertical accent bars) unless building `gallery_inset_frame` or `split_curved_sheet`. Use bold architectural splits (`radius: 0..6`), thin hairlines, typographic hierarchy, and clean open breathing room instead.
+   - **Readable Poster Scale (1080x1920 — NO microscopic text!):** Every line must read cleanly from across a room: eyebrows/labels **`>= 20pt`**, metadata/highlights/URLs **`28–36pt`**, subheads/tagline **`34–44pt`**, hero headline **`110–175pt`** wall-to-wall (`80-95%` safe width). Never shrink body details or highlights to `14–20pt`! Paint hero titles with `paint.setFill` gradient + subtle `stylize.dropShadow` over art!
+   - **Layered Display Depth:** Combine contrasting voices: wide-tracked uppercase eyebrow (`tracking: 220`, `size >= 20`) flanked by hairline rules, dominant display hero, an optional **giant stroked/ghost watermark year or motif (`fill: "none"`, `stroke: "#85cebd"`, `opacity: 0.22`) layered behind the solid hero**, and a **reversed solid accent ribbon bar** for the key hook/subtitle/CTA!
+5. ANTI-UI-CARD POSTER CRAFT, BALANCED DENSITY & GRAPHIC TEXTURE:
+   - **Ban SaaS UI boxes, bottom-cramming & dead space:** Do NOT stack rounded translucent boxes (`radius: 16..24`) unless building `gallery_inset_frame` or `split_curved_sheet`. **NEVER compress the logo, title, and all text into the bottom half leaving the top 40–50% blank!** Place the logo in the top zone (`y <= 250pt`), spread hero display across upper/mid zones (`y = 220..820`), let focal art shine cleanly, and anchor highlights/metadata/QR across the lower third (`y = 1150..1860`) so empty voids never exceed `26%` total or `14%` in one band!
    - **Tactile Vector Craft Details:** Add crisp studio texture matching `design_direction.texture_motif`: e.g., a subtle corner `4x6` dot-matrix grid (`4pt` circles at `opacity: 22` in one `draw_path`), a dotted curved trajectory arc built from small circle subpaths inside `draw_path` (NEVER pass `strokeDasharray`), or an oversized low-opacity cropped geometric ring/halo (`opacity: 14`).
 6. HERO CUTOUT & FEATURED SUBJECT PLACEMENT (`assets`):
    - Whenever `assets` contains a `generated_hero` (`cutout__*` / `hero__*`) or framed portrait (`headshot`/`photo`): make it a **commanding foreground anchor (`35-55%` of poster height)** — NEVER shrink a hero cutout into a tiny postage stamp!
@@ -508,6 +510,8 @@ class FreehandResult:
     checks: dict[str, Any] = field(default_factory=dict)
     final_summary: str = ""
     notes: list[str] = field(default_factory=list)
+    best_round: int = 0
+    time_cap_hit: bool = False
 
 
 def _brief_urls(brief: Brief) -> list[str]:
@@ -553,7 +557,7 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     errors: list[str] = []
     warnings: list[str] = []
 
-    # 1. Text overflow & margin checks on real VectorCraft bounds
+    # 1. Text overflow, minimum readable poster size, & margin checks on real VectorCraft bounds
     active_type = [
         n for n in type_nodes
         if not (str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35))
@@ -561,6 +565,15 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     overflows = [f"{n.get('name') or 'text'} (id={n.get('id')})" for n in type_nodes if n.get("overflow")]
     if overflows:
         errors.append(f"text overflow in: {overflows}")
+    if canvas.height >= 1600:
+        tiny_text = []
+        for n in active_type:
+            b = _box_of(n)
+            sz = float(n.get("size") or (b.h * 0.7 if b else 0))
+            if sz < 18.0:
+                tiny_text.append(f"id={n.get('id')} {str(n.get('text') or '')[:24]!r} ({sz:.0f}pt < 18pt min)")
+        if tiny_text:
+            errors.append(f"text too small to read comfortably on poster (use >=20pt labels, 28-34pt body): {tiny_text[:4]}")
     margin_bad = []
     for n in active_type:
         b = _box_of(n)
@@ -569,6 +582,14 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     if margin_bad:
         errors.append(f"text within {edge:.0f}pt of canvas edge: {margin_bad[:4]}")
 
+    if len(active_type) >= 4:
+        min_ty = min(_box_of(n).y for n in active_type)
+        max_ty = max(_box_of(n).bottom for n in active_type)
+        if (max_ty - min_ty) < 0.48 * canvas.height or min_ty > 0.38 * canvas.height:
+            errors.append(
+                f"typography is crammed into one zone (y={min_ty:.0f}..{max_ty:.0f} on {canvas.height:.0f}pt canvas): "
+                f"place headline/eyebrow in the upper zone (y <= 450) and spread highlights/details across middle and lower zones"
+            )
     # 2. Text-vs-text overlap (exempt intentional low-opacity or stroked-outline watermark display layers)
     overlaps = []
     for i, a in enumerate(active_type):
@@ -646,6 +667,8 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
                 errors.append(f"logo width {lb.w / canvas.width * 100:.1f}% exceeds max {brand.logo_rules.max_width_pct:g}%")
             if lb.h / canvas.height * 100 > brand.logo_rules.max_height_pct + 0.5:
                 errors.append(f"logo height {lb.h / canvas.height * 100:.1f}% exceeds max {brand.logo_rules.max_height_pct:g}%")
+            if lb.y > 0.25 * canvas.height:
+                errors.append(f"institution logo sits too low (y={lb.y:.0f} > {0.25 * canvas.height:.0f}): anchor logo in the top header zone so top canvas is never left empty")
             logo_clear = Box(x=lb.x - clear_pt, y=lb.y - clear_pt, w=lb.w + 2 * clear_pt, h=lb.h + 2 * clear_pt)
             for n in active_type:
                 nb = _box_of(n)
@@ -705,10 +728,12 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
                 errors.append(f"text overlaps foreground graphic/QR: text id={tn.get('id')} & graphic id={q.get('id')}")
                 break
 
-    # 6. Emptiness (informative warning on generated art, error only on plain ground)
+    # 7. Emptiness (strict on plain grounds, balanced-fill threshold on generated art)
     emp = measure_emptiness(img, scale)
     if not has_bg_art and (emp.empty_fraction > 0.24 or emp.largest_fraction > 0.14 or emp.longest_band_fraction > 0.035):
         errors.append(f"plain-ground dead space too high: {emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}, band {emp.longest_band_fraction:.0%}")
+    elif has_bg_art and (emp.empty_fraction > 0.30 or emp.largest_fraction > 0.16):
+        errors.append(f"poster has too much empty dead space ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}): enlarge display type, cutouts, or metadata blocks")
 
     return {
         "passed": not errors,
@@ -726,41 +751,8 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
 
 
 def _pick_freehand_llm(model: str | None = None, provider: str = "auto"):
-    """Select freehand multimodal designer agent (Gemini, Token Harbor, OpenRouter, or local Ollama VLM)."""
-    if provider == "ollama" or (model and any(tag in model.lower() for tag in ("qwen3-vl", "lfm", "ollama"))):
-        return OllamaVisionLLM(model=model)
-    if provider == "gemini" or (model and "gemini" in model.lower()):
-        return TokenHarborLLM(
-            model=model or "gemini-3.5-flash",
-            api_url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            api_key_env="GEMINI_API_KEY",
-            provider_name="gemini",
-            default_model="gemini-3.5-flash",
-            model_env="GEMINI_FREEHAND_MODEL",
-        )
-    if provider == "openrouter":
-        return TokenHarborLLM(
-            model=model or "google/gemini-2.5-flash",
-            api_url="https://openrouter.ai/api/v1/chat/completions",
-            api_key_env="OPENROUTER_API_KEY",
-            provider_name="openrouter",
-            default_model="google/gemini-2.5-flash",
-            model_env="OPENROUTER_MODEL",
-        )
-    th = TokenHarborLLM(model=model)
-    if provider == "tokenharbor" or th.available():
-        return th
-    gem = TokenHarborLLM(
-        model=model or "gemini-3.5-flash",
-        api_url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        api_key_env="GEMINI_API_KEY",
-        provider_name="gemini",
-        default_model="gemini-3.5-flash",
-        model_env="GEMINI_FREEHAND_MODEL",
-    )
-    if gem.available():
-        return gem
-    return OllamaVisionLLM(model=model)
+    """Pin freehand designer agent to TokenHarbor deepseek-v4.1-flash:free."""
+    return TokenHarborLLM(model=model or "deepseek-v4.1-flash:free")
 
 
 async def make_poster_freehand_async(
@@ -772,10 +764,11 @@ async def make_poster_freehand_async(
     comfy: ComfyClient | None = None,
     model: str | None = None,
     provider: str = "auto",
-    max_turns: int = 18,
+    max_turns: int = 8,
     seed: int | None = None,
     watch: WatchConfig | None = None,
     name: str = "poster",
+    time_cap_s: float = 600.0,
 ) -> FreehandResult:
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -784,300 +777,358 @@ async def make_poster_freehand_async(
     canvas = CanvasSpec.from_format(fmt, brand.safe_margin_pct)
     notes: list[str] = []
     generated: list[GenInfo] = []
-
-    # ---- Phase 1: Art & asset prep decisions via multimodal LLM --------------------------------------------
-    asset_plan = _AssetPlan()
-    if comfy is not None or inventory:
-        prep_prompt = json.dumps({
-            "format": fmt,
-            "canvas": {"width_pt": canvas.width, "height_pt": canvas.height},
-            "brand": {"name": brand.name, "palette": brand.palette, "forbidden_grounds": brand.forbidden_grounds},
-            "generation_available": comfy is not None,
-            "asset_inventory": [{"id": i.id, "kind": i.kind.value, "label": i.label, "size": f"{i.width}x{i.height}"}
-                                for i in inventory.values()],
-            "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
-        }, ensure_ascii=False)
-        try:
-            raw_plan = llm.generate_json(ASSET_SYSTEM, prep_prompt, temperature=0.2)
-            asset_plan = _AssetPlan.model_validate(raw_plan)
-            if asset_plan.rationale:
-                notes.append(f"art plan: {asset_plan.rationale}")
-        except Exception as e:
-            notes.append(f"art plan skipped ({str(e)[:140]}); continuing without generated art")
-        finally:
-            if hasattr(llm, "unload"):
-                llm.unload()
-
-    # ---- Phase 2: ComfyUI generation & local photo prep ---------------------------------------------------
-    ready_assets: dict[str, dict[str, Any]] = {}
-    supplied_bgs = [item for item in inventory.values() if item.kind == AssetKind.background]
-    supplied_bg_ids = {item.id for item in supplied_bgs}
-    for aid, item in inventory.items():
-        if aid in supplied_bg_ids:
-            continue  # exposed through background_art with art_map calm rectangles
-        ready_assets[aid] = {"path": str((ROOT / item.path).resolve()), "kind": item.kind.value,
-                             "label": item.label, "width": item.width, "height": item.height}
-
-    for prep in asset_plan.photo_prep:
-        item = inventory.get(prep.asset_id)
-        if not item:
-            continue
-        cur_path = (ROOT / item.path).resolve()
-        if prep.framing and prep.framing in ("face", "head", "head_and_shoulders", "half_body"):
-            with Image.open(cur_path) as im:
-                cropped, fr = frame_person(im, prep.framing)
-            dest = run_dir / "assets" / f"{item.id}__{prep.framing}.png"
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            cropped.save(dest)
-            cur_path = dest.resolve()
-            ready_assets[item.id].update(path=str(cur_path), width=cropped.width, height=cropped.height, note=fr.note)
-            notes.append(f"{item.id}: {fr.note}")
-        if prep.cutout and item.kind in (AssetKind.headshot, AssetKind.photo):
-            rgba = cutout(cur_path, pad_pct=0.02)
-            dest = run_dir / "assets" / f"{item.id}__cutout.png"
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            rgba.save(dest)
-            cur_path = dest.resolve()
-            ready_assets[item.id].update(path=str(cur_path), width=rgba.width, height=rgba.height, cutout=True)
-            notes.append(f"{item.id}: local matte cutout created")
-
-    bg_path: Path | None = None
-    bg_art_map: dict[str, Any] | None = None
-    if comfy is not None and asset_plan.background_art is not None:
-        gen = AssetGenerator(comfy, run_dir / "assets")
-        a = asset_plan.background_art
-        art = ArtDirection(description=a.description, subject=a.subject, composition=a.composition,
-                           devices=a.devices, color_roles=a.color_roles, style=a.style, lighting=a.lighting,
-                           medium=a.medium, tone=a.tone, palette=[resolve_color(brand, c) for c in a.palette])
-        calm = CalmLayout(a.composition or "Balanced poster composition with generous calm space for typography.", [(0, 1000)])
-        try:
-            ref, info = gen.background("background", art, canvas, calm)
-            generated.append(info)
-            bg_path = (ROOT / ref.path).resolve()
-            bg_art_map = json.loads(pt.art_map(str(bg_path), canvas.width, canvas.height))
-            notes.append(f"generated background ({info.model}, seed={info.seed}) -> {ref.path}")
-        except Exception as e:
-            notes.append(f"background generation failed ({str(e)[:160]})")
-
-    if bg_path is None and supplied_bgs:
-        bg_item = supplied_bgs[0]
-        bg_path = (ROOT / bg_item.path).resolve()
-        bg_art_map = json.loads(pt.art_map(str(bg_path), canvas.width, canvas.height))
-        notes.append(f"using pre-made backdrop {bg_item.id} -> {bg_item.path}")
-
-    if comfy is not None and asset_plan.hero_cutout is not None:
-        gen = AssetGenerator(comfy, run_dir / "assets")
-        h = asset_plan.hero_cutout
-        aspect = h.aspect if h.aspect in ("1:1", "4:5", "3:4", "16:9", "9:16") else "1:1"
-        try:
-            ref, info = gen.hero_cutout(h.id or "hero", h.subject, aspect=aspect)
-            generated.append(info)
-            p = (ROOT / ref.path).resolve()
-            with Image.open(p) as im:
-                ready_assets[ref.id] = {"path": str(p), "kind": "generated_hero", "width": im.width, "height": im.height}
-            notes.append(f"generated hero cutout ({info.model}, seed={info.seed}) -> {ref.path}")
-        except Exception as e:
-            notes.append(f"hero cutout failed ({str(e)[:160]})")
-
-    # Pre-generate vector QR SVGs for any URL in the brief so the designer can drop them in effortlessly
-    qr_assets: list[dict[str, str]] = []
-    for i, url in enumerate(_brief_urls(brief)):
-        qpath = qr_svg(url, dark=brand.palette["primary"])
-        qr_assets.append({"url": url, "path": str(qpath.resolve())})
-
-    # ---- Phase 2.5: High-temperature creative concept pitch (temperature=0.85) --------------------------
-    creative_seed, creative_options = _sample_creative_directions(seed)
-    brand_info = json.loads(pt.brand_info(brand.key))
-    for k, meta in brand_info.get("logos", {}).items():
-        if meta.get("solid_field") and meta.get("path"):
-            plate = _logo_plate_hex(Path(meta["path"]))
-            if plate:
-                meta["plate_hex"] = plate
-    canvas_info = json.loads(pt.canvas_info(fmt, brand.key))
-
-    design_direction: dict[str, Any] = {
-        "chosen_archetype": creative_options[0]["archetype"]["id"],
-        "chosen_motif": creative_options[0]["hero_motif"]["id"],
-        "typography_voice": creative_options[0]["typography_voice"]["id"],
-        "concept_name": creative_options[0]["color_harmony"]["id"],
-        "color_harmony": creative_options[0]["color_harmony"],
-        "archetype_guide": creative_options[0]["archetype"]["summary"],
-        "motif_guide": creative_options[0]["hero_motif"]["summary"],
-    }
-    fonts_available = _available_fonts_summary()
-    try:
-        pitch_prompt = json.dumps({
-            "canvas": canvas_info,
-            "brand": {"name": brand_info["name"], "palette": brand_info["palette"], "forbidden_grounds": brand_info["forbidden_grounds"], "logos": brand_info["logos"]},
-            "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
-            "has_backdrop": bg_path is not None,
-            "ready_assets": {k: {"kind": v.get("kind"), "width": v.get("width"), "height": v.get("height")} for k, v in ready_assets.items()},
-            "fonts_available": fonts_available,
-            "has_qr": bool(qr_assets),
-            "creative_options": creative_options,
-        }, ensure_ascii=False)
-        pitched = llm.generate_json(CONCEPT_SYSTEM, pitch_prompt, temperature=0.85)
-        if isinstance(pitched, dict) and pitched.get("chosen_archetype"):
-            design_direction = pitched
-            notes.append(f"creative pitch (seed={creative_seed}): {pitched.get('concept_name', '')} [{pitched.get('chosen_archetype')} + {pitched.get('chosen_motif')}]")
-    except Exception as e:
-        notes.append(f"creative pitch fallback (seed={creative_seed}, {str(e)[:100]})")
-    finally:
-        if hasattr(llm, "unload"):
-            llm.unload()
-
-    # ---- Phase 3: 32B VLM designs directly inside VectorCraft -------------------------------------------
+    t_run0 = time.monotonic()
+    phase_times: dict[str, float] = {}
+    creative_seed: int | None = None
+    design_direction: dict[str, Any] = {}
     png_path = run_dir / f"{name}.png"
     pdf_path = run_dir / f"{name}.pdf"
     vcf_path = run_dir / f"{name}.vectorcraft"
     svg_path = run_dir / f"{name}.svg"
     last_checks: dict[str, Any] = {}
+    counts: dict[str, int] = {}
+    final_text = ""
+    best_round = 0
+    time_cap_hit = False
+    error_msg: str | None = None
 
-    async with VectorCraftSession(roots=[ROOT], watch=watch) as vc:
-        await vc.command("file.new", width=canvas.width, height=canvas.height, name=name)
+    try:
+        # ---- Phase 1: Art & asset prep decisions via multimodal LLM --------------------------------------------
+        t_p1 = time.monotonic()
+        asset_plan = _AssetPlan()
+        if comfy is not None or inventory:
+            prep_prompt = json.dumps({
+                "format": fmt,
+                "canvas": {"width_pt": canvas.width, "height_pt": canvas.height},
+                "brand": {"name": brand.name, "palette": brand.palette, "forbidden_grounds": brand.forbidden_grounds},
+                "generation_available": comfy is not None,
+                "asset_inventory": [{"id": i.id, "kind": i.kind.value, "label": i.label, "size": f"{i.width}x{i.height}"}
+                                    for i in inventory.values()],
+                "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
+            }, ensure_ascii=False)
+            try:
+                raw_plan = llm.generate_json(ASSET_SYSTEM, prep_prompt, temperature=0.2)
+                asset_plan = _AssetPlan.model_validate(raw_plan)
+                if asset_plan.rationale:
+                    notes.append(f"art plan: {asset_plan.rationale}")
+            except Exception as e:
+                notes.append(f"art plan skipped ({str(e)[:140]}); continuing without generated art")
+            finally:
+                if hasattr(llm, "unload"):
+                    llm.unload()
+        phase_times["phase1_asset_plan_s"] = round(time.monotonic() - t_p1, 3)
 
-        async def handle_tool(tool_name: str, args: dict[str, Any]) -> ToolResult:
-            nonlocal last_checks
-            if tool_name == "measure_text":
-                return ToolResult(pt.measure_text(
-                    str(args["text"]), str(args["font_family"]), str(args["font_style"]),
-                    float(args["size_pt"]), float(args["width_pt"]),
-                    float(args.get("tracking", 0.0)), float(args.get("leading", 1.2)),
-                ))
-            if tool_name == "fit_text":
-                return ToolResult(pt.fit_text(
-                    str(args["text"]), str(args["font_family"]), str(args["font_style"]),
-                    float(args["width_pt"]), int(args.get("max_lines", 3)),
-                    float(args.get("max_size_pt", 200.0)), float(args.get("min_size_pt", 12.0)),
-                    float(args.get("tracking", 0.0)), float(args.get("leading", 1.2)),
-                ))
-            if tool_name == "contrast_on_art":
-                return ToolResult(pt.contrast_on_art(
-                    str(args["image_path"]), canvas.width, canvas.height,
-                    float(args["x"]), float(args["y"]), float(args["w"]), float(args["h"]),
-                    str(args["text_color_hex"]),
-                ))
-            if tool_name == "vc_command":
-                try:
-                    res = await vc.command(str(args["command"]), **(args.get("params") or {}))
-                    return ToolResult(json.dumps(res, ensure_ascii=False))
-                except VectorCraftError as e:
-                    return ToolResult(json.dumps({"error": str(e)}))
-            if tool_name == "vc_batch":
-                try:
-                    res = await vc.batch(list(args.get("steps") or []), atomic=bool(args.get("atomic", True)))
-                    return ToolResult(json.dumps(res, ensure_ascii=False)[:4000])
-                except VectorCraftError as e:
-                    return ToolResult(json.dumps({"error": str(e)}))
-            if tool_name == "vc_draw_shape":
-                try:
-                    res = await vc.call("draw_shape", args)
-                    return ToolResult(json.dumps(res, ensure_ascii=False))
-                except VectorCraftError as e:
-                    return ToolResult(json.dumps({"error": str(e)}))
-            if tool_name == "vc_draw_path":
-                try:
-                    res = await vc.call("draw_path", args)
-                    return ToolResult(json.dumps(res, ensure_ascii=False))
-                except VectorCraftError as e:
-                    return ToolResult(json.dumps({"error": str(e)}))
-            if tool_name == "vc_apply_effect":
-                try:
-                    res = await vc.call("apply_effect", args)
-                    return ToolResult(json.dumps(res, ensure_ascii=False))
-                except VectorCraftError as e:
-                    return ToolResult(json.dumps({"error": str(e)}))
-            if tool_name == "vc_inspect":
-                try:
-                    res = await vc.call("doc_inspect", {k: v for k, v in args.items() if v is not None})
-                    return ToolResult(json.dumps(res, ensure_ascii=False)[:8000])
-                except VectorCraftError as e:
-                    return ToolResult(json.dumps({"error": str(e)}))
-            if tool_name == "find_icon":
-                avail = _available_icons()
-                if not avail:
-                    return ToolResult(json.dumps({"error": "no local icons found"}))
-                chosen = choose_icon(str(args.get("label") or ""), None, set(avail))
-                return ToolResult(json.dumps({"icon": chosen, "path": str(avail[chosen])}))
-            if tool_name == "check_and_preview":
-                await vc.export(png_path, scale=canvas.export_scale)
-                await vc.export(svg_path, outlineText=False)
-                await vc.export(pdf_path)
-                await vc.export(vcf_path)
-                info = await vc.inspect()
-                last_checks = _evaluate_render(png_path, svg_path, brief, brand, canvas, info, has_bg_art=bg_path is not None)
-                return ToolResult(json.dumps(last_checks, ensure_ascii=False, indent=1), images=[png_path])
-            return ToolResult(json.dumps({"error": f"unknown tool {tool_name!r}"}))
+        # ---- Phase 2: ComfyUI generation & local photo prep ---------------------------------------------------
+        t_p2 = time.monotonic()
+        ready_assets: dict[str, dict[str, Any]] = {}
+        supplied_bgs = [item for item in inventory.values() if item.kind == AssetKind.background]
+        supplied_bg_ids = {item.id for item in supplied_bgs}
+        for aid, item in inventory.items():
+            if aid in supplied_bg_ids:
+                continue  # exposed through background_art with art_map calm rectangles
+            ready_assets[aid] = {"path": str((ROOT / item.path).resolve()), "kind": item.kind.value,
+                                 "label": item.label, "width": item.width, "height": item.height}
 
-        suggested_icons = _suggested_icons(brief)
-        brief_payload = {
-            "canvas": canvas_info,
-            "brand": brand_info,
-            "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
-            "design_direction": design_direction,
-            "creative_seed": creative_seed,
-            "fonts_available": fonts_available,
-            "background_art": ({"path": str(bg_path), "calm_rectangles": (bg_art_map or {}).get("calm_rectangles_lowest_cost_for_each_size"),
-                                "subject_center_pt": (bg_art_map or {}).get("subject_center_pt")} if bg_path else None),
-            "assets": ready_assets,
-            "icons": suggested_icons,
-            "qr_svgs": qr_assets,
-            "instruction": "Design the poster now in the open VectorCraft document following `design_direction`. Measure once in Turn 1, "
-                           "build everything cleanly in Turn 2 (place background_art full-bleed if provided), then call check_and_preview() "
-                           "to inspect checks and PNG aesthetics until passed.",
+        for prep in asset_plan.photo_prep:
+            item = inventory.get(prep.asset_id)
+            if not item or item.id not in ready_assets:
+                continue
+            cur_path = (ROOT / item.path).resolve()
+            if prep.framing and prep.framing in ("face", "head", "head_and_shoulders", "half_body"):
+                with Image.open(cur_path) as im:
+                    cropped, fr = frame_person(im, prep.framing)
+                dest = run_dir / "assets" / f"{item.id}__{prep.framing}.png"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                cropped.save(dest)
+                cur_path = dest.resolve()
+                ready_assets[item.id].update(path=str(cur_path), width=cropped.width, height=cropped.height, note=fr.note)
+                notes.append(f"{item.id}: {fr.note}")
+            if prep.cutout and item.kind in (AssetKind.headshot, AssetKind.photo):
+                try:
+                    rgba = cutout(cur_path, pad_pct=0.02)
+                except ValueError as e:
+                    notes.append(f"{item.id}: local matte cutout skipped ({e})")
+                    continue
+                dest = run_dir / "assets" / f"{item.id}__cutout.png"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                rgba.save(dest)
+                cur_path = dest.resolve()
+                ready_assets[item.id].update(path=str(cur_path), width=rgba.width, height=rgba.height, cutout=True)
+                notes.append(f"{item.id}: local matte cutout created")
+
+        gen = AssetGenerator(comfy, run_dir / "assets") if comfy is not None else None
+        bg_path: Path | None = None
+        bg_art_map: dict[str, Any] | None = None
+        if gen is not None and asset_plan.background_art is not None:
+            a = asset_plan.background_art
+            art = ArtDirection(description=a.description, subject=a.subject, composition=a.composition,
+                               devices=a.devices, color_roles=a.color_roles, style=a.style, lighting=a.lighting,
+                               medium=a.medium, tone=a.tone, palette=[resolve_color(brand, c) for c in a.palette])
+            calm = CalmLayout(a.composition or "Balanced poster composition with generous calm space for typography.", [(0, 1000)])
+            try:
+                ref, info = gen.background("background", art, canvas, calm)
+                generated.append(info)
+                bg_path = (ROOT / ref.path).resolve()
+                bg_art_map = json.loads(pt.art_map(str(bg_path), canvas.width, canvas.height))
+                notes.append(f"generated background ({info.model}, seed={info.seed}) -> {ref.path}")
+            except Exception as e:
+                notes.append(f"background generation failed ({str(e)[:160]})")
+
+        if bg_path is None and supplied_bgs:
+            bg_item = supplied_bgs[0]
+            bg_path = (ROOT / bg_item.path).resolve()
+            bg_art_map = json.loads(pt.art_map(str(bg_path), canvas.width, canvas.height))
+            notes.append(f"using pre-made backdrop {bg_item.id} -> {bg_item.path}")
+
+        if gen is not None and asset_plan.hero_cutout is not None:
+            h = asset_plan.hero_cutout
+            aspect = h.aspect if h.aspect in ("1:1", "4:5", "3:4", "16:9", "9:16") else "1:1"
+            try:
+                ref, info = gen.hero_cutout(h.id or "hero", h.subject, aspect=aspect)
+                generated.append(info)
+                p = (ROOT / ref.path).resolve()
+                with Image.open(p) as im:
+                    ready_assets[ref.id] = {"path": str(p), "kind": "generated_hero", "width": im.width, "height": im.height}
+                notes.append(f"generated hero cutout ({info.model}, seed={info.seed}) -> {ref.path}")
+            except Exception as e:
+                notes.append(f"hero cutout failed ({str(e)[:160]})")
+
+        # Pre-generate vector QR SVGs for any URL in the brief so the designer can drop them in effortlessly
+        qr_assets: list[dict[str, str]] = []
+        for i, url in enumerate(_brief_urls(brief)):
+            qpath = qr_svg(url, dark=brand.palette["primary"])
+            qr_assets.append({"url": url, "path": str(qpath.resolve())})
+        phase_times["phase2_assets_s"] = round(time.monotonic() - t_p2, 3)
+
+        # ---- Phase 2.5: High-temperature creative concept pitch (temperature=0.85) --------------------------
+        t_p25 = time.monotonic()
+        creative_seed, creative_options = _sample_creative_directions(seed)
+        brand_info = json.loads(pt.brand_info(brand.key))
+        for k, meta in brand_info.get("logos", {}).items():
+            if meta.get("solid_field") and meta.get("path"):
+                plate = _logo_plate_hex(Path(meta["path"]))
+                if plate:
+                    meta["plate_hex"] = plate
+        canvas_info = json.loads(pt.canvas_info(fmt, brand.key))
+
+        design_direction = {
+            "chosen_archetype": creative_options[0]["archetype"]["id"],
+            "chosen_motif": creative_options[0]["hero_motif"]["id"],
+            "typography_voice": creative_options[0]["typography_voice"]["id"],
+            "concept_name": creative_options[0]["color_harmony"]["id"],
+            "color_harmony": creative_options[0]["color_harmony"],
+            "archetype_guide": creative_options[0]["archetype"]["summary"],
+            "motif_guide": creative_options[0]["hero_motif"]["summary"],
         }
-        init_images = [bg_path] if bg_path else None
-        final_text, counts = await llm.tool_loop(
-            DESIGNER_SYSTEM,
-            json.dumps(brief_payload, ensure_ascii=False),
-            TOOLS,
-            handle_tool,
-            images=init_images,
-            max_turns=max_turns,
-            log_path=run_dir / "agent.log",
-        )
-        # Ensure final exports & checks exist even if the model stopped without calling check_and_preview on its last edit
-        await vc.export(png_path, scale=canvas.export_scale)
-        await vc.export(svg_path, outlineText=False)
-        await vc.export(pdf_path)
-        await vc.export(vcf_path)
-        info = await vc.inspect()
-        last_checks = _evaluate_render(png_path, svg_path, brief, brand, canvas, info, has_bg_art=bg_path is not None)
+        fonts_available = _available_fonts_summary()
+        try:
+            pitch_prompt = json.dumps({
+                "canvas": canvas_info,
+                "brand": {"name": brand_info["name"], "palette": brand_info["palette"], "forbidden_grounds": brand_info["forbidden_grounds"], "logos": brand_info["logos"]},
+                "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
+                "has_backdrop": bg_path is not None,
+                "ready_assets": {k: {"kind": v.get("kind"), "width": v.get("width"), "height": v.get("height")} for k, v in ready_assets.items()},
+                "fonts_available": fonts_available,
+                "has_qr": bool(qr_assets),
+                "creative_options": creative_options,
+            }, ensure_ascii=False)
+            pitched = llm.generate_json(CONCEPT_SYSTEM, pitch_prompt, temperature=0.85)
+            if isinstance(pitched, dict) and pitched.get("chosen_archetype"):
+                design_direction = pitched
+                notes.append(f"creative pitch (seed={creative_seed}): {pitched.get('concept_name', '')} [{pitched.get('chosen_archetype')} + {pitched.get('chosen_motif')}]")
+        except Exception as e:
+            notes.append(f"creative pitch fallback (seed={creative_seed}, {str(e)[:100]})")
+        finally:
+            if hasattr(llm, "unload"):
+                llm.unload()
+        phase_times["phase2_5_pitch_s"] = round(time.monotonic() - t_p25, 3)
 
-    result = FreehandResult(
-        ok=png_path.exists(),
-        passed=bool(last_checks.get("passed")),
-        run_dir=run_dir,
-        png=png_path if png_path.exists() else None,
-        pdf=pdf_path if pdf_path.exists() else None,
-        vectorcraft=vcf_path if vcf_path.exists() else None,
-        svg=svg_path if svg_path.exists() else None,
-        generated=generated,
-        tool_calls=counts,
-        checks=last_checks,
-        final_summary=final_text,
-        notes=notes,
-    )
-    report = {
-        "mode": "freehand",
-        "model": llm.name,
-        "creative_seed": creative_seed,
-        "design_direction": design_direction,
-        "ok": result.ok,
-        "passed": result.passed,
-        "reviewed": bool(counts.get("check_and_preview")),
-        "best_round": 0,
-        "generated": [g.__dict__ for g in generated],
-        "tool_calls": counts,
-        "notes": notes,
-        "checks": last_checks,
-        "final_summary": final_text,
-        "outputs": {
-            "png": str(png_path), "pdf": str(pdf_path),
-            "vectorcraft": str(vcf_path), "svg": str(svg_path),
-        },
-    }
-    (run_dir / "report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+        # ---- Phase 3: VLM designs directly inside VectorCraft -------------------------------------------
+        t_p3 = time.monotonic()
+        snap_dir = run_dir / "snapshots"
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        snapshots: list[dict[str, Any]] = []
+
+        async with VectorCraftSession(roots=[ROOT], watch=watch) as vc:
+            await vc.command("file.new", width=canvas.width, height=canvas.height, name=name)
+
+            async def handle_tool(tool_name: str, args: dict[str, Any]) -> ToolResult:
+                nonlocal last_checks
+                if tool_name == "measure_text":
+                    return ToolResult(pt.measure_text(
+                        str(args["text"]), str(args["font_family"]), str(args["font_style"]),
+                        float(args["size_pt"]), float(args["width_pt"]),
+                        float(args.get("tracking", 0.0)), float(args.get("leading", 1.2)),
+                    ))
+                if tool_name == "fit_text":
+                    return ToolResult(pt.fit_text(
+                        str(args["text"]), str(args["font_family"]), str(args["font_style"]),
+                        float(args["width_pt"]), int(args.get("max_lines", 3)),
+                        float(args.get("max_size_pt", 200.0)), float(args.get("min_size_pt", 12.0)),
+                        float(args.get("tracking", 0.0)), float(args.get("leading", 1.2)),
+                    ))
+                if tool_name == "contrast_on_art":
+                    return ToolResult(pt.contrast_on_art(
+                        str(args["image_path"]), canvas.width, canvas.height,
+                        float(args["x"]), float(args["y"]), float(args["w"]), float(args["h"]),
+                        str(args["text_color_hex"]),
+                    ))
+                if tool_name == "vc_command":
+                    try:
+                        res = await vc.command(str(args["command"]), **(args.get("params") or {}))
+                        return ToolResult(json.dumps(res, ensure_ascii=False))
+                    except VectorCraftError as e:
+                        return ToolResult(json.dumps({"error": str(e)}))
+                if tool_name == "vc_batch":
+                    try:
+                        res = await vc.batch(list(args.get("steps") or []), atomic=bool(args.get("atomic", True)))
+                        return ToolResult(json.dumps(res, ensure_ascii=False)[:4000])
+                    except VectorCraftError as e:
+                        return ToolResult(json.dumps({"error": str(e)}))
+                if tool_name == "vc_draw_shape":
+                    try:
+                        res = await vc.call("draw_shape", args)
+                        return ToolResult(json.dumps(res, ensure_ascii=False))
+                    except VectorCraftError as e:
+                        return ToolResult(json.dumps({"error": str(e)}))
+                if tool_name == "vc_draw_path":
+                    try:
+                        res = await vc.call("draw_path", args)
+                        return ToolResult(json.dumps(res, ensure_ascii=False))
+                    except VectorCraftError as e:
+                        return ToolResult(json.dumps({"error": str(e)}))
+                if tool_name == "vc_apply_effect":
+                    try:
+                        res = await vc.call("apply_effect", args)
+                        return ToolResult(json.dumps(res, ensure_ascii=False))
+                    except VectorCraftError as e:
+                        return ToolResult(json.dumps({"error": str(e)}))
+                if tool_name == "vc_inspect":
+                    try:
+                        res = await vc.call("doc_inspect", {k: v for k, v in args.items() if v is not None})
+                        return ToolResult(json.dumps(res, ensure_ascii=False)[:8000])
+                    except VectorCraftError as e:
+                        return ToolResult(json.dumps({"error": str(e)}))
+                if tool_name == "find_icon":
+                    avail = _available_icons()
+                    if not avail:
+                        return ToolResult(json.dumps({"error": "no local icons found"}))
+                    chosen = choose_icon(str(args.get("label") or ""), None, set(avail))
+                    return ToolResult(json.dumps({"icon": chosen, "path": str(avail[chosen])}))
+                if tool_name == "check_and_preview":
+                    await vc.export(png_path, scale=canvas.export_scale)
+                    await vc.export(svg_path, outlineText=False)
+                    info = await vc.inspect()
+                    last_checks = _evaluate_render(png_path, svg_path, brief, brand, canvas, info, has_bg_art=bg_path is not None)
+                    snap_idx = len(snapshots) + 1
+                    snap_vcf = snap_dir / f"snap_{snap_idx:02d}.vectorcraft"
+                    await vc.export(snap_vcf)
+                    snapshots.append({
+                        "round": snap_idx,
+                        "vcf": snap_vcf,
+                        "errors": list(last_checks.get("errors") or []),
+                        "design_score": int(last_checks.get("design_score", 0)),
+                        "checks": last_checks,
+                    })
+                    return ToolResult(json.dumps(last_checks, ensure_ascii=False, indent=1), images=[png_path])
+                return ToolResult(json.dumps({"error": f"unknown tool {tool_name!r}"}))
+
+            suggested_icons = _suggested_icons(brief)
+            brief_payload = {
+                "canvas": canvas_info,
+                "brand": brand_info,
+                "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
+                "design_direction": design_direction,
+                "creative_seed": creative_seed,
+                "fonts_available": fonts_available,
+                "background_art": ({"path": str(bg_path), "calm_rectangles": (bg_art_map or {}).get("calm_rectangles_lowest_cost_for_each_size"),
+                                    "subject_center_pt": (bg_art_map or {}).get("subject_center_pt")} if bg_path else None),
+                "assets": ready_assets,
+                "icons": suggested_icons,
+                "qr_svgs": qr_assets,
+                "instruction": "Design the poster now in the open VectorCraft document following `design_direction`. Measure once in Turn 1, "
+                               "build everything cleanly in Turn 2 (place background_art full-bleed if provided), then call check_and_preview() "
+                               "to inspect checks and PNG aesthetics until passed.",
+            }
+            init_images = [bg_path] if bg_path else None
+            loop_kwargs: dict[str, Any] = {"images": init_images, "max_turns": max_turns, "log_path": run_dir / "agent.log"}
+            if hasattr(llm, "turn_logs"):
+                loop_kwargs["stop_on_pass"] = True
+                loop_kwargs["deadline_monotonic"] = t_run0 + time_cap_s
+            final_text, counts = await llm.tool_loop(
+                DESIGNER_SYSTEM,
+                json.dumps(brief_payload, ensure_ascii=False),
+                TOOLS,
+                handle_tool,
+                **loop_kwargs,
+            )
+            time_cap_hit = bool(getattr(llm, "time_cap_hit", False)) or ((time.monotonic() - t_run0) >= time_cap_s)
+
+            if snapshots:
+                best = min(snapshots, key=lambda s: (len(s["errors"]), s["design_score"], -s["round"]))
+                best_round = best["round"]
+                if best["round"] != snapshots[-1]["round"]:
+                    await vc.command("file.open", path=str(best["vcf"]))
+                    notes.append(f"restored best snapshot round {best_round} ({len(best['errors'])} errors, design_score={best['design_score']})")
+
+            # Full export once at the end
+            await vc.export(png_path, scale=canvas.export_scale)
+            await vc.export(svg_path, outlineText=False)
+            await vc.export(pdf_path)
+            await vc.export(vcf_path)
+            info = await vc.inspect()
+            last_checks = _evaluate_render(png_path, svg_path, brief, brand, canvas, info, has_bg_art=bg_path is not None)
+        phase_times["phase3_designer_s"] = round(time.monotonic() - t_p3, 3)
+    except Exception as exc:
+        error_msg = f"{type(exc).__name__}: {exc}"
+        notes.append(f"aborted: {error_msg}")
+    finally:
+        phase_times["total_s"] = round(time.monotonic() - t_run0, 3)
+        result = FreehandResult(
+            ok=png_path.exists() and error_msg is None,
+            passed=bool(last_checks.get("passed")) and error_msg is None,
+            run_dir=run_dir,
+            png=png_path if png_path.exists() else None,
+            pdf=pdf_path if pdf_path.exists() else None,
+            vectorcraft=vcf_path if vcf_path.exists() else None,
+            svg=svg_path if svg_path.exists() else None,
+            generated=generated,
+            tool_calls=counts,
+            checks=last_checks,
+            final_summary=final_text or (error_msg or ""),
+            notes=notes,
+            best_round=best_round,
+            time_cap_hit=time_cap_hit,
+        )
+        report = {
+            "mode": "freehand",
+            "model": llm.name,
+            "creative_seed": creative_seed,
+            "design_direction": design_direction,
+            "ok": result.ok,
+            "passed": result.passed,
+            "reviewed": bool(counts.get("check_and_preview")),
+            "best_round": best_round,
+            "time_cap_hit": time_cap_hit,
+            "phase_times": phase_times,
+            "turns": getattr(llm, "turn_logs", []),
+            "token_usage": {
+                "llm_calls": getattr(llm, "call_count", 0),
+                "prompt_tokens": getattr(llm, "total_prompt_tokens", 0),
+                "completion_tokens": getattr(llm, "total_completion_tokens", 0),
+            },
+            "generated": [g.__dict__ for g in generated],
+            "tool_calls": counts,
+            "notes": notes,
+            "checks": last_checks,
+            "final_summary": result.final_summary,
+            "error": error_msg,
+            "outputs": {
+                "png": str(png_path), "pdf": str(pdf_path),
+                "vectorcraft": str(vcf_path), "svg": str(svg_path),
+            },
+        }
+        (run_dir / "report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     return result
 
 

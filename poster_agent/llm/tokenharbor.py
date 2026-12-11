@@ -44,6 +44,12 @@ class TokenHarborLLM:
             else (optional_env("TOKENHARBOR_REASONING", "low") if provider_name == "tokenharbor" else None)
         )
         self.name = f"{provider_name}:{chosen}"
+        self.call_count = 0
+        self.total_prompt_tokens = 0
+        self.total_completion_tokens = 0
+        self.last_usage: dict[str, Any] = {}
+        self.turn_logs: list[dict[str, Any]] = []
+        self.time_cap_hit = False
 
     def available(self) -> bool:
         return bool(optional_env(self.api_key_env))
@@ -52,20 +58,22 @@ class TokenHarborLLM:
         return {"Authorization": f"Bearer {env_value(self.api_key_env)}"}
 
     def generate_json(self, system: str, user: str, *, images: list[Path] | None = None,
-                      temperature: float = 0.2) -> dict:
+                      temperature: float = 0.2, reasoning_effort: str | None = None) -> dict:
         user_content: Any = user
         if images:
             user_content = [{"type": "text", "text": user}] + [
                 {"type": "image_url", "image_url": {"url": _data_url(p)}} for p in images
             ]
+        eff = reasoning_effort if reasoning_effort is not None else self.reasoning_effort
         body = {
             "model": self.model,
             "temperature": temperature,
             "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
         }
-        if self.reasoning_effort:
-            body["reasoning"] = {"effort": self.reasoning_effort}
+        if eff:
+            body["reasoning"] = {"effort": eff}
+        t0 = time.monotonic()
         last = ""
         for attempt in range(self.retries):
             try:
@@ -74,7 +82,20 @@ class TokenHarborLLM:
                 last = f"network error: {type(e).__name__}"
             else:
                 if r.is_success:
-                    return parse_json_object(r.json()["choices"][0]["message"]["content"] or "")
+                    payload = r.json()
+                    usage = payload.get("usage") or {}
+                    ptok = int(usage.get("prompt_tokens") or 0)
+                    ctok = int(usage.get("completion_tokens") or 0)
+                    self.call_count += 1
+                    self.total_prompt_tokens += ptok
+                    self.total_completion_tokens += ctok
+                    self.last_usage = {
+                        "wall_s": round(time.monotonic() - t0, 3),
+                        "prompt_tokens": ptok,
+                        "completion_tokens": ctok,
+                        "reasoning_effort": eff,
+                    }
+                    return parse_json_object(payload["choices"][0]["message"]["content"] or "")
                 last = f"HTTP {r.status_code}: {r.text[:700]}"
                 if r.status_code not in RETRY_STATUS:
                     break
@@ -92,6 +113,9 @@ class TokenHarborLLM:
         max_turns: int = 18,
         temperature: float = 0.2,
         log_path: Path | None = None,
+        reasoning_effort: str | None = None,
+        stop_on_pass: bool = False,
+        deadline_monotonic: float | None = None,
     ) -> tuple[str, dict[str, int]]:
         """Run a multi-turn OpenAI-compatible multimodal tool-calling loop."""
         first_content: Any = user
@@ -105,6 +129,9 @@ class TokenHarborLLM:
         ]
         counts: dict[str, int] = {}
         final_text = ""
+        self.turn_logs = []
+        self.time_cap_hit = False
+        eff = reasoning_effort if reasoning_effort is not None else self.reasoning_effort
 
         def log(event: dict[str, Any]) -> None:
             if log_path is not None:
@@ -117,14 +144,19 @@ class TokenHarborLLM:
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             for turn in range(1, max_turns + 1):
+                if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                    self.time_cap_hit = True
+                    final_text = "Time cap reached."
+                    break
+                turn_t0 = time.monotonic()
                 body = {
                     "model": self.model,
                     "temperature": temperature,
                     "messages": messages,
                     "tools": tools,
                 }
-                if self.reasoning_effort:
-                    body["reasoning"] = {"effort": self.reasoning_effort}
+                if eff:
+                    body["reasoning"] = {"effort": eff}
                 data = None
                 last = ""
                 for attempt in range(self.retries + 1):
@@ -143,6 +175,13 @@ class TokenHarborLLM:
                 if data is None:
                     raise LLMError(f"{self.name} failed on turn {turn}: {last}")
 
+                usage = data.get("usage") or {}
+                ptok = int(usage.get("prompt_tokens") or 0)
+                ctok = int(usage.get("completion_tokens") or 0)
+                self.call_count += 1
+                self.total_prompt_tokens += ptok
+                self.total_completion_tokens += ctok
+
                 msg = (data.get("choices") or [{}])[0].get("message") or {}
                 text = (msg.get("content") or "").strip()
                 tcalls = msg.get("tool_calls") or []
@@ -157,9 +196,19 @@ class TokenHarborLLM:
                     "assistant": text[:500],
                     "thinking": (msg.get("reasoning_content") or "")[:600],
                     "tool_calls": [tc.get("function", {}).get("name") for tc in tcalls],
+                    "prompt_tokens": ptok,
+                    "completion_tokens": ctok,
                 })
 
                 if not tcalls:
+                    self.turn_logs.append({
+                        "turn": turn,
+                        "wall_s": round(time.monotonic() - turn_t0, 3),
+                        "prompt_tokens": ptok,
+                        "completion_tokens": ctok,
+                        "tool_calls": [],
+                        "check_errors": [],
+                    })
                     if not text and turn < max_turns:
                         messages.append({"role": "user", "content": "Call a tool (e.g. vc_batch, fit_text, or check_and_preview) now."})
                         continue
@@ -167,9 +216,13 @@ class TokenHarborLLM:
                     break
 
                 pending_images: list[Path] = []
+                turn_tool_names: list[str] = []
+                turn_check_errors: list[str] = []
+                turn_passed = False
                 for idx, tc in enumerate(tcalls):
                     fn = tc.get("function") or {}
                     name = str(fn.get("name") or "")
+                    turn_tool_names.append(name)
                     call_id = str(tc.get("id") or f"call_{turn}_{idx}")
                     args = fn.get("arguments") or {}
                     if isinstance(args, str):
@@ -183,10 +236,29 @@ class TokenHarborLLM:
                     except Exception as e:
                         from .ollama_agent import ToolResult
                         res = ToolResult(json.dumps({"error": f"{type(e).__name__}: {str(e)[:400]}"}))
+                    if name == "check_and_preview":
+                        try:
+                            chk = json.loads(res.text)
+                            turn_check_errors = list(chk.get("errors") or [])
+                            turn_passed = bool(chk.get("passed"))
+                        except Exception:
+                            pass
                     log({"turn": turn, "tool": name, "args": args, "result": res.text[:800],
                          "images": [str(p) for p in res.images]})
                     messages.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": res.text})
                     pending_images.extend(res.images)
+
+                self.turn_logs.append({
+                    "turn": turn,
+                    "wall_s": round(time.monotonic() - turn_t0, 3),
+                    "prompt_tokens": ptok,
+                    "completion_tokens": ctok,
+                    "tool_calls": turn_tool_names,
+                    "check_errors": turn_check_errors,
+                })
+                if stop_on_pass and turn_passed:
+                    final_text = text or "Stopped on passing check_and_preview."
+                    break
 
                 if pending_images:
                     # Keep only the latest preview image in active visual history to keep turns fast.

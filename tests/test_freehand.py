@@ -5,7 +5,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from poster_agent.freehand import (
     TOOLS,
@@ -128,7 +128,11 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
     brand = load_brand("_example")
     canvas = CanvasSpec.from_format("story", brand.safe_margin_pct)
     png = tmp_path / "poster.png"
-    Image.new("RGB", (round(canvas.width * canvas.export_scale), round(canvas.height * canvas.export_scale)), (20, 30, 60)).save(png)
+    im = Image.new("RGB", (round(canvas.width * canvas.export_scale), round(canvas.height * canvas.export_scale)), (20, 30, 60))
+    draw = ImageDraw.Draw(im)
+    for y in range(720, im.height, 80):
+        draw.rectangle([80, y, im.width - 80, y + 32], fill=(55, 85, 130))
+    im.save(png)
     svg = tmp_path / "poster.svg"
     svg.write_text('<svg><text>Physics &amp; CS</text><text>SCAN TO REGISTER</text></svg>', encoding="utf-8")
     brief = Brief(brand="_example", event_title="Physics & CS")
@@ -146,6 +150,45 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
     }
     res = _evaluate_render(png, svg, brief, brand, canvas, info, has_bg_art=True)
     assert res["passed"], res["errors"]
+
+    # Too-small body/label text (<18pt) on a 1920pt story canvas should be rejected
+    info_small = {
+        "layers": [
+            {
+                "children": [
+                    {"id": 0, "kind": "Image", "name": "bg_art", "bounds": {"x": 0, "y": 0, "width": 1080, "height": 1920}},
+                    {"id": 1, "kind": "Image", "name": "logo", "bounds": {"x": 40, "y": 40, "width": 160, "height": 120}},
+                    {"id": 2, "kind": "Type", "name": "title", "fill": "#ffffff", "size": 64,
+                     "bounds": {"x": 60, "y": 240, "width": 800, "height": 90}},
+                    {"id": 3, "kind": "Type", "name": "tiny_label", "fill": "#ffffff", "size": 14, "text": "SCAN TO REGISTER",
+                     "bounds": {"x": 60, "y": 350, "width": 300, "height": 20}},
+                ]
+            }
+        ]
+    }
+    res_small = _evaluate_render(png, svg, brief, brand, canvas, info_small, has_bg_art=True)
+    assert not res_small["passed"]
+    assert any("too small" in e for e in res_small["errors"])
+
+    # Bottom-crammed layout (logo + all text compressed below y=950) should be rejected
+    info_crammed = {
+        "layers": [
+            {
+                "children": [
+                    {"id": 0, "kind": "Image", "name": "bg_art", "bounds": {"x": 0, "y": 0, "width": 1080, "height": 1920}},
+                    {"id": 1, "kind": "Image", "name": "logo", "bounds": {"x": 60, "y": 960, "width": 160, "height": 120}},
+                    {"id": 2, "kind": "Type", "name": "t1", "fill": "#ffffff", "size": 64, "bounds": {"x": 60, "y": 1120, "width": 800, "height": 80}},
+                    {"id": 3, "kind": "Type", "name": "t2", "fill": "#ffffff", "size": 28, "bounds": {"x": 60, "y": 1220, "width": 400, "height": 34}},
+                    {"id": 4, "kind": "Type", "name": "t3", "fill": "#ffffff", "size": 28, "bounds": {"x": 60, "y": 1270, "width": 400, "height": 34}},
+                    {"id": 5, "kind": "Type", "name": "t4", "fill": "#ffffff", "size": 28, "bounds": {"x": 60, "y": 1320, "width": 400, "height": 34}},
+                ]
+            }
+        ]
+    }
+    res_crammed = _evaluate_render(png, svg, brief, brand, canvas, info_crammed, has_bg_art=True)
+    assert not res_crammed["passed"]
+    assert any("sits too low" in e for e in res_crammed["errors"])
+    assert any("crammed into one zone" in e for e in res_crammed["errors"])
 
 
 def test_scan_assets_recognizes_bg_prefix(tmp_path):
@@ -181,3 +224,183 @@ def test_creative_directions_fonts_and_suggested_icons():
     assert Path(icons["ATHLETICS"]).name == "timer.svg"
     assert Path(icons["FOOTBALL"]).name == "goal.svg"
     assert Path(icons["date"]).exists()
+
+
+def test_parse_json_object_with_stray_braces_and_hex_rgb():
+    import pytest
+    from poster_agent.checks.pixels import hex_rgb
+    from poster_agent.llm.base import parse_json_object
+
+    parsed = parse_json_object('Note {ignore me} here: {"ok": true, "n": 2} trailing {junk}')
+    assert parsed == {"ok": True, "n": 2}
+    assert hex_rgb("#1e2842") == (30, 40, 66)
+    with pytest.raises(ValueError):
+        hex_rgb("Linear gradient")
+
+
+def test_tokenharbor_stop_on_pass_and_turn_logging(tmp_path, monkeypatch):
+    from poster_agent.llm.tokenharbor import TokenHarborLLM
+
+    png = tmp_path / "p.png"
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(png)
+    calls = 0
+
+    class FakeResp:
+        is_success = True
+        status_code = 200
+
+        def json(self):
+            return {
+                "usage": {"prompt_tokens": 111, "completion_tokens": 22},
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [{"id": "c1", "function": {"name": "check_and_preview", "arguments": "{}"}}],
+                        }
+                    }
+                ],
+            }
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            nonlocal calls
+            calls += 1
+            return FakeResp()
+
+    monkeypatch.setenv("TOKENHARBOR_API_KEY", "test-key")
+    monkeypatch.setattr("poster_agent.llm.tokenharbor.httpx.AsyncClient", FakeClient)
+    llm = TokenHarborLLM(model="deepseek-v4.1-flash:free")
+
+    async def handler(name: str, args: dict) -> ToolResult:
+        return ToolResult(json.dumps({"passed": True, "errors": []}), images=[png])
+
+    text, counts = asyncio.run(
+        llm.tool_loop("SYS", "USER", TOOLS, handler, max_turns=5, stop_on_pass=True, log_path=tmp_path / "agent.log")
+    )
+    assert calls == 1
+    assert counts == {"check_and_preview": 1}
+    assert llm.total_prompt_tokens == 111
+    assert llm.total_completion_tokens == 22
+    assert len(llm.turn_logs) == 1 and llm.turn_logs[0]["check_errors"] == []
+
+
+def test_freehand_writes_report_on_llm_error(tmp_path, monkeypatch):
+    from poster_agent.freehand import make_poster_freehand_async
+    from poster_agent.llm.base import LLMError
+
+    class FailingLLM:
+        name = "tokenharbor:deepseek-v4.1-flash:free"
+        call_count = 0
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
+        turn_logs = []
+        time_cap_hit = False
+
+        def generate_json(self, *a, **kw):
+            return {}
+
+        async def tool_loop(self, *a, **kw):
+            raise LLMError("injected 429 error")
+
+    class DummyVC:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def command(self, *a, **kw):
+            return {}
+
+    monkeypatch.setattr("poster_agent.freehand._pick_freehand_llm", lambda *a, **kw: FailingLLM())
+    monkeypatch.setattr("poster_agent.freehand.VectorCraftSession", DummyVC)
+    brand = load_brand("kct")
+    brief = Brief(brand="kct", event_title="ROBOTICS DAY")
+    res = asyncio.run(make_poster_freehand_async(brief, brand, {}, tmp_path, comfy=None, max_turns=4))
+    assert not res.ok and not res.passed
+    rep_path = tmp_path / "report.json"
+    assert rep_path.exists()
+    rep = json.loads(rep_path.read_text(encoding="utf-8"))
+    assert "LLMError: injected 429 error" in (rep.get("error") or "")
+    assert "total_s" in rep["phase_times"]
+
+
+def test_freehand_restores_best_snapshot_on_max_turns(tmp_path, monkeypatch):
+    from poster_agent.freehand import make_poster_freehand_async
+
+    opened_paths: list[str] = []
+
+    class FakeLLM:
+        name = "tokenharbor:deepseek-v4.1-flash:free"
+        call_count = 2
+        total_prompt_tokens = 200
+        total_completion_tokens = 50
+        turn_logs = [{"turn": 1, "wall_s": 0.5, "prompt_tokens": 100, "completion_tokens": 25, "tool_calls": ["check_and_preview"], "check_errors": ["err1"]}]
+        time_cap_hit = False
+
+        def generate_json(self, *a, **kw):
+            return {}
+
+        async def tool_loop(self, system, user, tools, handler, **kw):
+            await handler("check_and_preview", {})
+            await handler("check_and_preview", {})
+            return "Reached max turns.", {"check_and_preview": 2}
+
+    class FakeVC:
+        def __init__(self, *a, **kw):
+            self.active_round = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def command(self, cmd, **params):
+            if cmd == "file.open":
+                opened_paths.append(params["path"])
+            return {}
+
+        async def inspect(self):
+            return {"layers": [{"children": []}]}
+
+        async def export(self, path, **opts):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            if str(path).endswith(".png"):
+                Image.new("RGB", (2160, 3840), (255, 255, 255)).save(path)
+            else:
+                Path(path).write_text("stub", encoding="utf-8")
+            return {}
+
+    eval_calls = 0
+
+    def fake_eval(*a, **kw):
+        nonlocal eval_calls
+        eval_calls += 1
+        if eval_calls == 1:
+            return {"passed": False, "errors": ["only one error"], "warnings": [], "design_score": 0}
+        return {"passed": False, "errors": ["err A", "err B", "err C"], "warnings": [], "design_score": 2}
+
+    monkeypatch.setattr("poster_agent.freehand._pick_freehand_llm", lambda *a, **kw: FakeLLM())
+    monkeypatch.setattr("poster_agent.freehand.VectorCraftSession", FakeVC)
+    monkeypatch.setattr("poster_agent.freehand._evaluate_render", fake_eval)
+
+    brand = load_brand("kct")
+    brief = Brief(brand="kct", event_title="CULTURAL FEST")
+    res = asyncio.run(make_poster_freehand_async(brief, brand, {}, tmp_path, comfy=None, max_turns=2))
+    assert res.best_round == 1
+    assert len(opened_paths) == 1 and opened_paths[0].endswith("snap_01.vectorcraft")

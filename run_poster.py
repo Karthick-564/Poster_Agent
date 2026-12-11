@@ -123,11 +123,12 @@ def main() -> None:
     ap.add_argument("--publish", action="store_true", help="copy the final image of an existing run folder (runs/<name>) to outputs/")
     ap.add_argument("--polish-only", action="store_true", help="polish an existing run folder (runs/<name>) without regenerating")
     ap.add_argument("--freehand", action="store_true", help="Option 2: multimodal LLM designs directly inside VectorCraft with no layout solver")
-    ap.add_argument("--max-turns", type=int, default=18, help="with --freehand: max tool-calling turns")
+    ap.add_argument("--max-turns", type=int, default=8, help="with --freehand: max tool-calling turns")
     ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
     ap.add_argument("--provider", choices=["auto", "gemini", "tokenharbor", "openrouter", "ollama"], default="auto",
                     help="with --freehand: agent provider (auto prefers Token Harbor, then Gemini, then Ollama)")
     ap.add_argument("--seed", type=int, default=None, help="with --freehand: optional seed for creative direction sampling")
+    ap.add_argument("--runs-dir", default="runs", help="parent directory for run outputs (default: runs)")
     args = ap.parse_args()
 
     if args.prompt:
@@ -160,7 +161,7 @@ def main() -> None:
     brand = load_brand(brief.brand)
     inventory = scan_assets(folder / "assets") if (folder / "assets").exists() else {}
     comfy = None if args.no_gen else ComfyClient()
-    out = ROOT / "runs" / folder.name
+    out = (ROOT / args.runs_dir) / folder.name
     watch = WatchConfig(port=args.port, pace=args.pace) if args.watch else None
     if args.freehand:
         from poster_agent.freehand import make_poster_freehand
