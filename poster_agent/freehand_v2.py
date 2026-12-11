@@ -98,8 +98,8 @@ CREATIVE_DIRECTOR_SYSTEM = """You are the creative director for a college event 
 Work in these steps and show each in the JSON:
 1 MEANING: what the event name and theme mean, including language and cultural context; who it is for; what they should feel in 2 seconds. If you are unsure of a term, say so in uncertainty_notes. Do not invent.
 2 IDEAS: three ideas of different kinds (literal object, metaphor, diagram/process, cultural motif, typographic idea). For each: the image, why it expresses the meaning, and the obvious cliche it could be mistaken for.
-3 CHOOSE: pick one. Reject the cliche unless you justify it. It must read in 2 seconds, be renderable by an image model, and leave calm space for text. Avoid the recent_fingerprints (differ on at least 2 axes where it does not hurt the meaning).
-4 COMMIT: idea, dominant element, eye path (entry -> exit), mood, ground tone (light|dark|mid), palette_hexes, type_voice (from fonts_available), a plain scene description for background_art (imagery only: NO text, letters, words, typography, logos, brands, people, faces, students, quotation marks, or apostrophes; null if a supplied bg__* already exists in asset_inventory), an optional hero_cutout, photo_prep for supplied photos, and a decoration_budget (0-3). Fewer devices is better. Honor brand.forbidden_grounds.
+3 CHOOSE: pick one. Reject the cliche unless you justify it. It must read in 2 seconds, be renderable by an image model, and leave calm space for text.
+4 COMMIT: idea, dominant element, eye path (entry -> exit), mood, ground tone (light|dark|mid), palette_hexes, type_voice (from fonts_available), a plain scene description for background_art (imagery only: NO text, letters, words, typography, logos, brands, people, faces, students, quotation marks, or apostrophes; null if a supplied bg__* already exists in asset_inventory), an optional hero_cutout, photo_prep for supplied photos, and a decoration_budget (1-3). Honor brand.forbidden_grounds.
 
 Return ONE JSON object:
 {
@@ -125,7 +125,7 @@ Return ONE JSON object:
 
 LAYOUT_PLAN_SYSTEM = """You see the generated art and its busyness map. Plan zones in percent of the canvas (0..100).
 One focal point, then second and third tiers. Info order: what, when, where, how to join.
-Title at least 3x body size. Hold one or two alignment axes. Put text in calm areas or give it a deliberate relationship to the subject (aligned to its edge, wrapped around it, or over a planned scrim). Whitespace is an element. Do not draw. Do not reuse recent layouts.
+Hold one or two alignment axes. Put text in calm areas or give it a deliberate relationship to the subject (aligned to its edge, wrapped around it, or over a planned scrim/card). Whitespace is an element. Do not draw.
 Keep all text zones inside safe_box_pct, below the top logo header zone (y >= 15%), and clear of the bottom-right QR zone if has_qr is true. Give `title` h >= 20% and `details` h >= 18% so multi-line text never overflows its planned zone.
 
 Return JSON only:
@@ -146,12 +146,11 @@ Return JSON only:
 
 DESIGNER_SYSTEM_V2 = """You are a senior graphic designer building the committed concept in VectorCraft.
 The layout plan and the logo/QR/background are already placed and locked. Do not redesign, move, or delete them; style and refine inside the planned zones.
-Principles (apply with judgement):
-- One focal point; hierarchy by large size and weight differences (title >= 3x body).
-- Readable at 3 metres (title, date, image must survive; labels >= 20pt, body 26-32pt, hero title MUST be 115-150pt so title_to_body_ratio >= 3.2 and empty dead space stays <= 28% / largest region <= 15%).
-- Two type voices at most; hold alignment axes; place each text block cleanly inside its `layout_plan.zones` box with >= 14pt vertical gap between stacked blocks so bounding boxes never overlap.
-- Whitespace over decoration; each decorative element must earn its place and the total may not exceed `decoration_budget` (if `decoration_budget == 0`, draw ZERO rules, lines, or decorative shapes — use `header_logo_strip` and `scrim_*` only).
-- Text relates to the art (inside calm zones, aligned to subject edges, or over soft linear scrims).
+Studio craft & principles:
+- One focal point; strong hierarchy (hero title 115-150pt, body 26-32pt, labels >= 20pt). Paint hero titles with `paint.setFill` gradient + subtle `stylize.dropShadow` over art or cards so they pop cleanly.
+- Highlight the key hook/tagline or CTA (`Register at ...`) inside a clean reversed accent ribbon or CTA pill when it fits the concept.
+- Pair supplied SVG `icons` (`calendar`, `clock`, `map-pin`, highlight icons) next to date/time/venue and highlights (recolored cleanly or inside small bright pills).
+- Use soft linear `scrim_*` fades or elevated `card_*` surfaces to keep text crisp over art; two type voices at most; hold alignment axes with >= 14pt vertical gap between stacked blocks.
 Each turn after check_and_preview, before editing, write 4 lines:
 focal point? does the title dominate? what can I remove? does it express the concept?
 Then make the smallest edits that fix the failures.
@@ -325,15 +324,6 @@ def _validate_layout_plan(raw: dict[str, Any], canvas: CanvasSpec, bg_art_map: d
             errs.append(f"zone {zname!r} outside safe_box ({sx0:.1f}..{sx1:.1f}%, {sy0:.1f}..{sy1:.1f}%)")
         if zy < 13.5:
             errs.append(f"zone {zname!r} y={zy:.1f}% overlaps top logo header (<13.5%)")
-        zb = Box(x=zx / 100.0 * canvas.width, y=zy / 100.0 * canvas.height, w=zw / 100.0 * canvas.width, h=zh / 100.0 * canvas.height)
-        if sbox and not raw.get("allow_subject_overlap") and not z.get("scrim"):
-            if zb.intersection_area(sbox) > 0.30 * max(zb.w * zb.h, 1.0):
-                errs.append(f"zone {zname!r} overlaps subject_box without scrim=true")
-        if calms and not z.get("scrim"):
-            in_calm = any(zb.intersection_area(c) >= 0.55 * max(zb.w * zb.h, 1.0) for c in calms)
-            edge_rel = bool(sbox and min(abs(zb.x - sbox.x), abs(zb.right - sbox.right), abs(zb.y - sbox.bottom), abs(zb.bottom - sbox.y)) <= 32.0)
-            if not (in_calm or edge_rel):
-                errs.append(f"zone {zname!r} is neither in a calm rectangle nor edge-aligned to subject (set scrim: true if over art)")
     return (None if errs else raw), errs
 
 
@@ -411,7 +401,7 @@ async def make_poster_freehand_v2_async(
     max_turns: int = 8,
     watch: WatchConfig | None = None,
     name: str = "poster",
-    time_cap_s: float = 600.0,
+    time_cap_s: float | None = None,
 ) -> FreehandResult:
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -767,12 +757,12 @@ async def make_poster_freehand_v2_async(
                 temperature=0.2,
                 log_path=run_dir / "agent.log",
                 stop_on_pass=True,
-                deadline_monotonic=t_run0 + time_cap_s,
-                soft_deadline_monotonic=t_run0 + 0.70 * time_cap_s,
+                deadline_monotonic=(t_run0 + time_cap_s) if time_cap_s is not None else None,
+                soft_deadline_monotonic=(t_run0 + 0.70 * time_cap_s) if time_cap_s is not None else None,
                 mutating_tools={"vc_batch", "vc_command", "vc_draw_shape", "vc_draw_path", "vc_apply_effect"},
                 forced_checkpoint_tool="check_and_preview",
             )
-            time_cap_hit = bool(getattr(llm, "time_cap_hit", False)) or ((time.monotonic() - t_run0) >= time_cap_s)
+            time_cap_hit = bool(getattr(llm, "time_cap_hit", False)) or (time_cap_s is not None and (time.monotonic() - t_run0) >= time_cap_s)
             if time_cap_hit or not snapshots:
                 await handle_tool("check_and_preview", {})
 

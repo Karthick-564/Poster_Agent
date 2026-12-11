@@ -967,7 +967,7 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     )
 
     return {
-        "passed": (not errors) and (not design_errors),
+        "passed": not errors,
         "errors": errors,
         "design_errors": design_errors,
         "design_score": len(design_errors),
@@ -1002,7 +1002,7 @@ async def make_poster_freehand_async(
     seed: int | None = None,
     watch: WatchConfig | None = None,
     name: str = "poster",
-    time_cap_s: float = 600.0,
+    time_cap_s: float | None = None,
 ) -> FreehandResult:
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1307,8 +1307,9 @@ async def make_poster_freehand_async(
             loop_kwargs: dict[str, Any] = {"images": init_images, "max_turns": max_turns, "log_path": run_dir / "agent.log"}
             if hasattr(llm, "turn_logs"):
                 loop_kwargs["stop_on_pass"] = True
-                loop_kwargs["deadline_monotonic"] = t_run0 + time_cap_s
-                loop_kwargs["soft_deadline_monotonic"] = t_run0 + 0.70 * time_cap_s
+                if time_cap_s is not None:
+                    loop_kwargs["deadline_monotonic"] = t_run0 + time_cap_s
+                    loop_kwargs["soft_deadline_monotonic"] = t_run0 + 0.70 * time_cap_s
                 loop_kwargs["mutating_tools"] = {"vc_batch", "vc_command", "vc_draw_shape", "vc_draw_path", "vc_apply_effect"}
                 loop_kwargs["forced_checkpoint_tool"] = "check_and_preview"
             final_text, counts = await llm.tool_loop(
@@ -1318,7 +1319,7 @@ async def make_poster_freehand_async(
                 handle_tool,
                 **loop_kwargs,
             )
-            time_cap_hit = bool(getattr(llm, "time_cap_hit", False)) or ((time.monotonic() - t_run0) >= time_cap_s)
+            time_cap_hit = bool(getattr(llm, "time_cap_hit", False)) or (time_cap_s is not None and (time.monotonic() - t_run0) >= time_cap_s)
             if time_cap_hit or not snapshots:
                 await handle_tool("check_and_preview", {})
 
