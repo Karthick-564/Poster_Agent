@@ -545,8 +545,228 @@ def _box_of(node: dict[str, Any]) -> Box | None:
     return Box(x=float(b["x"]), y=float(b["y"]), w=float(b["width"]), h=float(b["height"]))
 
 
+def _evaluate_design_checks(
+    img: Image.Image,
+    scale: float,
+    brief: Brief,
+    canvas: CanvasSpec,
+    nodes: list[dict[str, Any]],
+    active_type: list[dict[str, Any]],
+    logo_nodes: list[dict[str, Any]],
+    *,
+    has_bg_art: bool,
+    design_direction: dict[str, Any] | None = None,
+    layout_plan: dict[str, Any] | None = None,
+    bg_art_map: dict[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Additive design checks answering 'does it look designed' (Stage 2)."""
+    checks: dict[str, dict[str, Any]] = {}
+    d_errors: list[str] = []
+
+    # 1. title_to_body_ratio >= 3.0
+    sizes = [float(n.get("size") or (_box_of(n).h * 0.7)) for n in active_type if _box_of(n) is not None]
+    if len(sizes) >= 2:
+        max_sz = max(sizes)
+        # Body/detail sizes are those meaningfully smaller than the hero display (or smallest half)
+        smaller = sorted(s for s in sizes if s < max_sz * 0.75)
+        if smaller:
+            body_sz = smaller[len(smaller) // 2]
+            ratio = max_sz / max(body_sz, 1.0)
+            ok_ratio = ratio >= 3.0
+            checks["title_to_body_ratio"] = {"passed": ok_ratio, "ratio": round(ratio, 2), "title_pt": round(max_sz, 1), "body_pt": round(body_sz, 1)}
+            if not ok_ratio:
+                d_errors.append(f"title_to_body_ratio {ratio:.2f} < 3.0 (title {max_sz:.0f}pt vs body {body_sz:.0f}pt)")
+        else:
+            checks["title_to_body_ratio"] = {"passed": True, "ratio": None}
+    else:
+        checks["title_to_body_ratio"] = {"passed": True, "ratio": None}
+
+    # 2. dominant element (title or non-bg/non-logo hero graphic) >= 25% of canvas width or height
+    logo_ids = {n.get("id") for n in logo_nodes}
+    fg_candidates = list(active_type) + [
+        n for n in nodes
+        if n.get("id") not in logo_ids
+        and n.get("visible") is not False
+        and _box_of(n) is not None
+        and (
+            (n.get("kind") == "Image" and not (_box_of(n).w >= canvas.width * 0.85 and _box_of(n).h >= canvas.height * 0.85))
+            or (n.get("kind") == "Group" and "qr" not in (n.get("name") or "").lower())
+        )
+    ]
+    max_w_pct = max((_box_of(n).w / canvas.width for n in fg_candidates if _box_of(n)), default=0.0)
+    max_h_pct = max((_box_of(n).h / canvas.height for n in fg_candidates if _box_of(n)), default=0.0)
+    ok_dom = max(max_w_pct, max_h_pct) >= 0.25
+    checks["dominant_element"] = {"passed": ok_dom, "max_w_pct": round(max_w_pct * 100, 1), "max_h_pct": round(max_h_pct * 100, 1)}
+    if not ok_dom:
+        d_errors.append(f"no dominant element >= 25% of canvas (max w={max_w_pct:.0%}, h={max_h_pct:.0%})")
+
+    # 3. decorative shapes <= decoration_budget (default 3)
+    budget = int((design_direction or {}).get("decoration_budget", 3))
+    exempt_prefixes = ("scrim", "fade", "header", "card", "panel", "navy", "cta", "logo", "qr", "bg", "inset")
+    exempt_suffixes = ("_bg", "_mask", "_shadow", "-card", "-panel", "-edge")
+    shape_kinds = ("Path", "Shape", "Rectangle", "Rounded Rectangle", "Ellipse", "Polygon", "Star", "Line", "Compound Path")
+    deco_nodes: list[str] = []
+    icon_count = 0
+    for n in nodes:
+        if n.get("visible") is False or n.get("id") in logo_ids:
+            continue
+        kind = str(n.get("kind") or "")
+        name_raw = str(n.get("name") or "").strip()
+        name_low = name_raw.lower()
+        b = _box_of(n)
+        if b and b.w >= canvas.width * 0.85 and b.h >= canvas.height * 0.85:
+            continue
+        if name_low == "<path>" or name_low.endswith(".svg"):
+            if name_low.endswith(".svg") and "qr" not in name_low:
+                icon_count = 1
+            continue
+        if "icon" in name_low or (kind == "Group" and b and b.w <= 56 and b.h <= 56 and "qr" not in name_low):
+            icon_count = 1
+            continue
+        if kind in shape_kinds:
+            if name_low.startswith(exempt_prefixes) or name_low.endswith(exempt_suffixes):
+                continue
+            deco_nodes.append(name_low or f"id={n.get('id')}")
+    deco_total = len(deco_nodes) + icon_count
+    ok_deco = deco_total <= budget
+    checks["decorative_budget"] = {"passed": ok_deco, "count": deco_total, "budget": budget}
+    if not ok_deco:
+        d_errors.append(f"too many decorative devices ({deco_total} > budget {budget})")
+
+    # 4. alignment diversity: fail if all active text blocks share one centered column unless allowed
+    allow_center = (
+        (layout_plan or {}).get("alignment_axis") == "center"
+        or (design_direction or {}).get("chosen_archetype") == "gallery_inset_frame"
+    )
+    if len(active_type) >= 3 and not allow_center:
+        cx_mid = canvas.width / 2.0
+        tol_cx = 0.035 * canvas.width
+        all_centered = all(abs(_box_of(n).cx - cx_mid) <= tol_cx for n in active_type if _box_of(n) is not None)
+        ok_align_div = not all_centered
+        checks["alignment_diversity"] = {"passed": ok_align_div, "all_centered": all_centered}
+        if not ok_align_div:
+            d_errors.append("all text blocks share one centered column without concept/layout_plan permission")
+    else:
+        checks["alignment_diversity"] = {"passed": True, "all_centered": False}
+
+    # 5. text/art relationship + subject_box overlap
+    sbox_raw = (bg_art_map or {}).get("subject_box")
+    calm_rects = (bg_art_map or {}).get("calm_rectangles_lowest_cost_for_each_size") or []
+    has_card_ground = any(
+        str(n.get("name") or "").lower().startswith(("card", "inset", "panel", "navy"))
+        for n in nodes
+        if _box_of(n) and _box_of(n).w * _box_of(n).h >= 0.25 * canvas.width * canvas.height
+    )
+    if has_bg_art and (sbox_raw or calm_rects):
+        sbox = Box(x=sbox_raw[0], y=sbox_raw[1], w=sbox_raw[2], h=sbox_raw[3]) if sbox_raw else None
+        calms = [Box(x=r["x"], y=r["y"], w=r["w"], h=r["h"]) for r in calm_rects]
+        has_rel = False
+        for n in active_type:
+            nb = _box_of(n)
+            if not nb:
+                continue
+            if sbox and min(abs(nb.x - sbox.x), abs(nb.right - sbox.right), abs(nb.y - sbox.y), abs(nb.bottom - sbox.bottom), abs(nb.y - sbox.bottom), abs(nb.bottom - sbox.y)) <= 24.0:
+                has_rel = True
+                break
+            if any(nb.intersection_area(c) >= 0.70 * max(nb.w * nb.h, 1.0) for c in calms):
+                has_rel = True
+                break
+        checks["text_art_relationship"] = {"passed": has_rel}
+        if not has_rel:
+            d_errors.append("no text block is aligned to subject edge or placed inside a calm rectangle")
+        if sbox and not has_card_ground and not (layout_plan or {}).get("allow_subject_overlap"):
+            sub_overlaps = []
+            for n in active_type:
+                nb = _box_of(n)
+                if nb and nb.intersection_area(sbox) > 0.35 * max(nb.w * nb.h, 1.0):
+                    sub_overlaps.append(f"id={n.get('id')}")
+            checks["subject_box_overlap"] = {"passed": not sub_overlaps, "overlapping": sub_overlaps}
+            if sub_overlaps:
+                d_errors.append(f"text overlaps background subject_box: {sub_overlaps[:4]}")
+    else:
+        checks["text_art_relationship"] = {"passed": True}
+
+    # 6. aesthetics.py rules adapted for freehand (title_dominance, repeated_text, alignment)
+    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    aest_fails: list[str] = []
+    # 6a. repeated_text (flag exact/standalone short tokens like a duplicated year or phrase >= 4 chars)
+    t_norms = [(n.get("id"), norm(str(n.get("text") or ""))) for n in active_type if len(norm(str(n.get("text") or ""))) >= 4]
+    for ida, na in t_norms:
+        if any(ida != idb and len(nb) > len(na) and f" {na} " in f" {nb} " for idb, nb in t_norms):
+            aest_fails.append(f"repeated_text(id={ida})")
+            break
+    # 6b. title_dominance (TITLE_LEAD_FAIL = 1.18)
+    if len(sizes) >= 2:
+        sorted_sz = sorted(sizes, reverse=True)
+        next_smaller = [s for s in sorted_sz if s < sorted_sz[0] * 0.99]
+        if next_smaller and (sorted_sz[0] / max(next_smaller[0], 1.0)) < 1.18:
+            aest_fails.append(f"title_dominance({sorted_sz[0]:.0f}pt vs {next_smaller[0]:.0f}pt)")
+    # 6c. alignment left-axes clustering (ignore centered blocks; max 4 left axes to allow 2-col metadata)
+    cx_mid = canvas.width / 2.0
+    lefts = sorted(
+        _box_of(n).x for n in active_type
+        if _box_of(n) is not None and abs(_box_of(n).cx - cx_mid) > 0.035 * canvas.width
+    )
+    axes: list[float] = []
+    tol_ax = 0.008 * canvas.width
+    for x in lefts:
+        if not axes or x - axes[-1] > tol_ax:
+            axes.append(x)
+    if len(axes) > 4:
+        aest_fails.append(f"alignment({len(axes)} left axes > 4)")
+    checks["aesthetics_rules"] = {"passed": not aest_fails, "failures": aest_fails}
+    if aest_fails:
+        d_errors.append("aesthetics check failed: " + ", ".join(aest_fails))
+
+    # 7. gradient-filled text contrast (when fill is not a 7-char #rrggbb)
+    grad_fails: list[str] = []
+    for n in active_type:
+        fill = n.get("fill")
+        b = _box_of(n)
+        if not b or (isinstance(fill, str) and fill.startswith("#") and len(fill) == 7):
+            continue
+        x0, y0, x1, y1 = pixels.pixel_box(b, scale, img.size)
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        import numpy as np
+        crop_lum = pixels.lum_array(np.array(img.convert("RGB").crop((x0, y0, x1, y1)), dtype=float))
+        lo, hi = float(np.percentile(crop_lum, 5)), float(np.percentile(crop_lum, 95))
+        c_ratio = pixels.contrast_ratio(hi, lo)
+        if c_ratio < 3.0:
+            grad_fails.append(f"id={n.get('id')} ({c_ratio:.2f}:1 < 3.0:1)")
+    checks["gradient_text_contrast"] = {"passed": not grad_fails, "failures": grad_fails}
+    if grad_fails:
+        d_errors.append(f"low gradient-text contrast: {grad_fails[:4]}")
+
+    # 8. layout_adherence (only when layout_plan exists)
+    if layout_plan and isinstance(layout_plan.get("zones"), dict):
+        tol_x = 0.03 * canvas.width
+        tol_y = 0.03 * canvas.height
+        zone_boxes = []
+        for zname, z in layout_plan["zones"].items():
+            if isinstance(z, dict) and all(k in z for k in ("x", "y", "w", "h")) and zname not in ("whitespace", "hero_focus"):
+                zone_boxes.append(Box(
+                    x=float(z["x"]) / 100.0 * canvas.width - tol_x,
+                    y=float(z["y"]) / 100.0 * canvas.height - tol_y,
+                    w=float(z["w"]) / 100.0 * canvas.width + 2 * tol_x,
+                    h=float(z["h"]) / 100.0 * canvas.height + 2 * tol_y,
+                ))
+        if zone_boxes:
+            out_of_zone = []
+            for n in active_type:
+                nb = _box_of(n)
+                if nb and not any(zb.contains(nb) for zb in zone_boxes):
+                    out_of_zone.append(f"id={n.get('id')}")
+            checks["layout_adherence"] = {"passed": not out_of_zone, "outside": out_of_zone}
+            if out_of_zone:
+                d_errors.append(f"text outside planned layout zones: {out_of_zone[:4]}")
+
+    return checks, d_errors
+
+
 def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, canvas: CanvasSpec,
-                     info: dict[str, Any], *, has_bg_art: bool) -> dict[str, Any]:
+                     info: dict[str, Any], *, has_bg_art: bool, design_direction: dict[str, Any] | None = None,
+                     layout_plan: dict[str, Any] | None = None, bg_art_map: dict[str, Any] | None = None) -> dict[str, Any]:
     """Run real measured checks on the exported PNG + SVG + VectorCraft doc_inspect."""
     img = Image.open(png).convert("RGB")
     scale = img.width / canvas.width
@@ -735,9 +955,17 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     elif has_bg_art and (emp.empty_fraction > 0.30 or emp.largest_fraction > 0.16):
         errors.append(f"poster has too much empty dead space ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}): enlarge display type, cutouts, or metadata blocks")
 
+    design_checks, design_errors = _evaluate_design_checks(
+        img, scale, brief, canvas, nodes, active_type, logo_nodes,
+        has_bg_art=has_bg_art, design_direction=design_direction, layout_plan=layout_plan, bg_art_map=bg_art_map,
+    )
+
     return {
-        "passed": not errors,
+        "passed": (not errors) and (not design_errors),
         "errors": errors,
+        "design_errors": design_errors,
+        "design_score": len(design_errors),
+        "design_checks": design_checks,
         "warnings": warnings,
         "png_size": [img.width, img.height],
         "empty_fraction_pct": round(100 * emp.empty_fraction, 1),
@@ -1035,7 +1263,10 @@ async def make_poster_freehand_async(
                             await vc.export(png_path, scale=canvas.export_scale)
                             await vc.export(svg_path, outlineText=False)
                             info = await vc.inspect()
-                    last_checks = _evaluate_render(png_path, svg_path, brief, brand, canvas, info, has_bg_art=bg_path is not None)
+                    last_checks = _evaluate_render(
+                        png_path, svg_path, brief, brand, canvas, info,
+                        has_bg_art=bg_path is not None, design_direction=design_direction, bg_art_map=bg_art_map,
+                    )
                     snap_idx = len(snapshots) + 1
                     snap_vcf = snap_dir / f"snap_{snap_idx:02d}.vectorcraft"
                     await vc.export(snap_vcf)

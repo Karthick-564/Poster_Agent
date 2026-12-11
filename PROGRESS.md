@@ -19,3 +19,8 @@ Baseline before Stage 1 (branch `freehand-v2` created from `freedom` @ `e03df5d`
 - Gate 1 re-run `runs_v2/live_robotics_qwen` (without regenerating art? ComfyUI `50.7s` + Phase 3 `536.8s` = `623.2s` total, `8` LLM calls, `95,487` in / `76,502` out tokens, `best_round=6`, `1` error left). Turn 2 burned `32,000` completion tokens (`94,674` reasoning chars, `232.7s`).
 - Cumulative deepseek LLM calls used: `30 / 150`.
 - Tagged `stage1` ("harness done; wall-time gate deferred to Stage 3 (v1 prompt is replaced there)").
+
+### Stage 2: Design Checks + Calibration (2.1 - 2.4)
+- Added `ArtMap.subject_box()` (`poster_agent/analysis.py`) and exposed `subject_box` in `art_map()` (`poster_agent/agent_tools/poster_tools.py`).
+- Added `_evaluate_design_checks()` (8 additive design checks + `design_score`) to `poster_agent/freehand.py` without modifying existing rule checks.
+- Calibrated on the 10 published posters into `docs/calibration.md` and backfilled `data/fingerprints.json` (0 LLM calls used in Stage 2; cumulative `30 / 150`).

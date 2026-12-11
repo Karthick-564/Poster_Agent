@@ -46,6 +46,19 @@ class ArtMap:
         ys, xs = np.mgrid[0:rows, 0:cols]
         return (float((xs * w).sum() / w.sum() + 0.5) / cols * self.width, float((ys * w).sum() / w.sum() + 0.5) / rows * self.height)
 
+    def subject_box(self, thresh: float = 0.5) -> tuple[float, float, float, float] | None:
+        """(x, y, w, h) bounding box of salient cells (> thresh) in canvas points, or None."""
+        mask = self.subject > thresh
+        if mask.sum() < 0.01 * mask.size:
+            return None
+        rows, cols = mask.shape
+        ys, xs = np.where(mask)
+        x0 = float(xs.min()) / cols * self.width
+        x1 = float(xs.max() + 1) / cols * self.width
+        y0 = float(ys.min()) / rows * self.height
+        y1 = float(ys.max() + 1) / rows * self.height
+        return (x0, y0, x1 - x0, y1 - y0)
+
 
 def _norm(a: np.ndarray, lo_p: float = 5.0, hi_p: float = 95.0) -> np.ndarray:
     lo, hi = np.percentile(a, lo_p), np.percentile(a, hi_p)

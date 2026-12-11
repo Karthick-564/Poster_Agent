@@ -126,8 +126,11 @@ def art_map(image_path: str, canvas_width_pt: float, canvas_height_pt: float) ->
                         best = (cost, bx)
             calm.append({"x": round(best[1].x), "y": round(best[1].y), "w": round(bw), "h": round(bh), "cost": round(best[0], 2)})
     cen = art.subject_centroid()
+    sbox = art.subject_box()
     return _j({"grid": "\n".join(lines), "grid_note": f"{rows} rows x {cols} cols, each cell {canvas_width_pt / cols:.0f} x {canvas_height_pt / rows:.0f} pt",
-               "subject_center_pt": [round(cen[0]), round(cen[1])] if cen else None, "calm_rectangles_lowest_cost_for_each_size": calm})
+               "subject_center_pt": [round(cen[0]), round(cen[1])] if cen else None,
+               "subject_box": [round(v) for v in sbox] if sbox else None,
+               "calm_rectangles_lowest_cost_for_each_size": calm})
 
 
 @mcp.tool()
