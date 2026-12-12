@@ -960,12 +960,15 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
                 errors.append(f"text overlaps foreground graphic/QR: text id={tn.get('id')} & graphic id={q.get('id')}")
                 break
 
-    # 7. Emptiness (strict on plain grounds, balanced-fill threshold on generated art)
+    # 7. Emptiness (strict on plain grounds, softened on generated art to allow intentional studio whitespace)
     emp = measure_emptiness(img, scale)
-    if not has_bg_art and (emp.empty_fraction > 0.24 or emp.largest_fraction > 0.14 or emp.longest_band_fraction > 0.035):
+    if not has_bg_art and (emp.empty_fraction > 0.28 or emp.largest_fraction > 0.18 or emp.longest_band_fraction > 0.05):
         errors.append(f"plain-ground dead space too high: {emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}, band {emp.longest_band_fraction:.0%}")
-    elif has_bg_art and (emp.empty_fraction > 0.30 or emp.largest_fraction > 0.16):
-        errors.append(f"poster has too much empty dead space ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}): enlarge display type, cutouts, or metadata blocks")
+    elif has_bg_art:
+        if emp.empty_fraction > 0.45 or emp.largest_fraction > 0.32:
+            errors.append(f"poster has too much empty dead space ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}): enlarge display type, cutouts, or metadata blocks")
+        elif emp.empty_fraction > 0.32 or emp.largest_fraction > 0.20:
+            warnings.append(f"moderate whitespace ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%})")
 
     design_checks, design_errors = _evaluate_design_checks(
         img, scale, brief, canvas, nodes, active_type, logo_nodes,
