@@ -72,7 +72,11 @@ class TokenHarborLLM:
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
         }
         if eff:
-            body["reasoning"] = {"effort": eff}
+            if eff.lower() in ("none", "off", "disabled"):
+                body["thinking"] = {"type": "disabled"}
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+            else:
+                body["reasoning"] = {"effort": eff}
         t0 = time.monotonic()
         last = ""
         for attempt in range(self.retries):
@@ -160,7 +164,11 @@ class TokenHarborLLM:
                     "tools": tools,
                 }
                 if eff:
-                    body["reasoning"] = {"effort": eff}
+                    if eff.lower() in ("none", "off", "disabled"):
+                        body["thinking"] = {"type": "disabled"}
+                        body["chat_template_kwargs"] = {"enable_thinking": False}
+                    else:
+                        body["reasoning"] = {"effort": eff}
                 data = None
                 last = ""
                 for attempt in range(self.retries + 1):
