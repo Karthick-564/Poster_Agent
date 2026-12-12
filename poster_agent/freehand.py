@@ -689,8 +689,12 @@ def _evaluate_design_checks(
     # 6. aesthetics.py rules adapted for freehand (title_dominance, repeated_text, alignment)
     norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
     aest_fails: list[str] = []
-    # 6a. repeated_text (flag exact/standalone short tokens like a duplicated year or phrase >= 4 chars)
-    t_norms = [(n.get("id"), norm(str(n.get("text") or ""))) for n in active_type if len(norm(str(n.get("text") or ""))) >= 4]
+    # 6a. repeated_text (flag exact/standalone short tokens like duplicated phrases >= 4 chars, excluding standalone years 20xx)
+    t_norms = [
+        (n.get("id"), norm(str(n.get("text") or "")))
+        for n in active_type
+        if len(norm(str(n.get("text") or ""))) >= 4 and not re.fullmatch(r"20\d{2}", norm(str(n.get("text") or "")))
+    ]
     for ida, na in t_norms:
         if any(ida != idb and len(nb) > len(na) and f" {na} " in f" {nb} " for idb, nb in t_norms):
             aest_fails.append(f"repeated_text(id={ida})")
@@ -806,7 +810,9 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     if len(active_type) >= 4:
         min_ty = min(_box_of(n).y for n in active_type)
         max_ty = max(_box_of(n).bottom for n in active_type)
-        if (max_ty - min_ty) < 0.48 * canvas.height or min_ty > 0.38 * canvas.height:
+        sbox_raw = (bg_art_map or {}).get("subject_box")
+        upper_subject = bool(sbox_raw and (sbox_raw[1] + sbox_raw[3] / 2.0) < 0.50 * canvas.height)
+        if not upper_subject and ((max_ty - min_ty) < 0.48 * canvas.height or min_ty > 0.38 * canvas.height):
             errors.append(
                 f"typography is crammed into one zone (y={min_ty:.0f}..{max_ty:.0f} on {canvas.height:.0f}pt canvas): "
                 f"place headline/eyebrow in the upper zone (y <= 450) and spread highlights/details across middle and lower zones"

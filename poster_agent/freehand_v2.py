@@ -557,10 +557,11 @@ async def make_poster_freehand_v2_async(
         lp_images = [bg_path] if bg_path else None
         validated_lp: dict[str, Any] | None = None
         lp_err = ""
+        lp_eff = "low" if getattr(llm, "provider_name", "") == "nvidia" else "none"
         for attempt in range(3):
             msg_lp = lp_payload if attempt == 0 else (lp_payload + f"\n\nFIX LAYOUT ERRORS: {lp_err}")
             try:
-                raw_lp = llm.generate_json(LAYOUT_PLAN_SYSTEM, msg_lp, images=lp_images, temperature=0.2, reasoning_effort="none")
+                raw_lp = llm.generate_json(LAYOUT_PLAN_SYSTEM, msg_lp, images=lp_images, temperature=0.2, reasoning_effort=lp_eff)
                 validated_lp, lp_errs = _validate_layout_plan(raw_lp, canvas, bg_art_map)
                 if validated_lp is not None:
                     break
@@ -768,7 +769,7 @@ async def make_poster_freehand_v2_async(
                 images=init_images,
                 max_turns=max_turns,
                 temperature=0.2,
-                reasoning_effort="none",
+                reasoning_effort="low" if getattr(llm, "provider_name", "") == "nvidia" else "none",
                 log_path=run_dir / "agent.log",
                 stop_on_pass=True,
                 deadline_monotonic=(t_run0 + time_cap_s) if time_cap_s is not None else None,
