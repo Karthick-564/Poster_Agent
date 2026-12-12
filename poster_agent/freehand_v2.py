@@ -154,6 +154,7 @@ Studio craft & principles (build real graphic design, NEVER a plain vertical lis
 - Highlight the key hook/tagline or CTA (`Register at ...`) inside a clean reversed accent ribbon or CTA pill.
 - Pair supplied SVG `icons` (`calendar`, `clock`, `map-pin`, highlight icons) next to date/time/venue and highlights (recolored cleanly or inside small bright pills).
 - Use soft linear `scrim_*` fades or elevated `card_*` surfaces to keep text crisp over art; two type voices at most; hold alignment axes with >= 14pt vertical gap between stacked blocks.
+- When moving or deleting a text block, also move or `edit.clear` its paired icon so no orphaned icon overlaps other text.
 Each turn after check_and_preview, before editing, write 4 lines:
 focal point? does the title dominate? what can I remove? does it express the concept?
 Then make the smallest edits that fix the failures.
@@ -601,6 +602,9 @@ async def make_poster_freehand_v2_async(
                 zone_lum = float(np.median(pixels.lum_array(crop)))
                 use_keyed_logo = zone_lum < 0.55
 
+        bg_ids: list[int] = []
+        front_pad_ids: list[int] = []
+        front_logo_qr_ids: list[int] = []
         locked_ids: set[int] = set()
         snap_dir = run_dir / "snapshots"
         snap_dir.mkdir(parents=True, exist_ok=True)
@@ -637,8 +641,24 @@ async def make_poster_freehand_v2_async(
             await vc.batch(init_steps, atomic=True)
             pre_info = await vc.inspect()
             for n in _flatten_nodes(pre_info):
-                if n.get("id") is not None and str(n.get("name") or "").lower().startswith(("bg_art", "header_logo_strip", "logo", "qr_")):
-                    locked_ids.add(int(n["id"]))
+                nid = n.get("id")
+                nlow = str(n.get("name") or "").lower()
+                if nid is not None and nlow.startswith(("bg_art", "header_logo_strip", "logo", "qr_")):
+                    locked_ids.add(int(nid))
+                    if nlow.startswith("bg_art"):
+                        bg_ids.append(int(nid))
+                    elif nlow.startswith("qr_pad_"):
+                        front_pad_ids.append(int(nid))
+                    elif nlow.startswith(("logo", "qr_")):
+                        front_logo_qr_ids.append(int(nid))
+
+            async def _enforce_z_order() -> None:
+                if bg_ids:
+                    await vc.command("object.arrange.sendToBack", ids=bg_ids)
+                if front_pad_ids:
+                    await vc.command("object.arrange.bringToFront", ids=front_pad_ids)
+                if front_logo_qr_ids:
+                    await vc.command("object.arrange.bringToFront", ids=front_logo_qr_ids)
 
             # ---- 3.7 Slim DESIGNER loop --------------------------------------------------------
             async def handle_tool(tool_name: str, args: dict[str, Any]) -> ToolResult:
@@ -705,6 +725,7 @@ async def make_poster_freehand_v2_async(
                     chosen = choose_icon(str(args.get("label") or ""), None, set(avail))
                     return ToolResult(json.dumps({"icon": chosen, "path": str(avail[chosen])}))
                 if tool_name == "check_and_preview":
+                    await _enforce_z_order()
                     await vc.export(png_path, scale=canvas.export_scale)
                     await vc.export(svg_path, outlineText=False)
                     info = await vc.inspect()
@@ -796,6 +817,7 @@ async def make_poster_freehand_v2_async(
                     await vc.command("file.open", path=str(best["vcf"]))
                     notes.append(f"restored best snapshot round {best_round}")
 
+            await _enforce_z_order()
             await vc.export(png_path, scale=canvas.export_scale)
             await vc.export(svg_path, outlineText=False)
             await vc.export(pdf_path)
