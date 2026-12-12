@@ -708,12 +708,16 @@ async def make_poster_freehand_v2_async(
                     await vc.export(svg_path, outlineText=False)
                     info = await vc.inspect()
                     if canvas.height >= 1600:
-                        tiny_ids = [
-                            n["id"] for n in _flatten_nodes(info)
-                            if n.get("kind") == "Type" and n.get("visible") is not False
-                            and not (str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35))
-                            and (n.get("size") is not None and float(n["size"]) < 18.0) and n.get("id") is not None
-                        ]
+                        tiny_ids = []
+                        for n in _flatten_nodes(info):
+                            if n.get("kind") != "Type" or n.get("visible") is False or n.get("id") is None:
+                                continue
+                            if str(n.get("fill", "")).lower() == "none" or (n.get("opacity") is not None and float(n["opacity"]) <= 0.35):
+                                continue
+                            nb = _box_of(n)
+                            sz = float(n.get("size") or (nb.h * 0.7 if nb else 20.0))
+                            if sz < 18.0:
+                                tiny_ids.append(n["id"])
                         if tiny_ids:
                             await vc.command("text.setStyle", ids=tiny_ids, size=20.0)
                             await vc.export(png_path, scale=canvas.export_scale)
@@ -777,7 +781,15 @@ async def make_poster_freehand_v2_async(
                 await handle_tool("check_and_preview", {})
 
             if snapshots:
-                best = min(snapshots, key=lambda s: (len(s["errors"]), s["design_score"], -s["round"]))
+                best = min(
+                    snapshots,
+                    key=lambda s: (
+                        1 if (s["checks"].get("text_nodes_count", 0) == 0 or any("missing from SVG" in e for e in s["errors"])) else 0,
+                        len(s["errors"]),
+                        s["design_score"],
+                        -s["round"],
+                    ),
+                )
                 best_round = best["round"]
                 if best["round"] != snapshots[-1]["round"]:
                     await vc.command("file.open", path=str(best["vcf"]))
