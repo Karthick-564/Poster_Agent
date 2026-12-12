@@ -74,7 +74,8 @@ class TokenHarborLLM:
         if eff:
             if eff.lower() in ("none", "off", "disabled"):
                 body["thinking"] = {"type": "disabled"}
-                body["chat_template_kwargs"] = {"enable_thinking": False}
+                if self.provider_name != "nvidia":
+                    body["chat_template_kwargs"] = {"enable_thinking": False}
             else:
                 body["reasoning"] = {"effort": eff}
         t0 = time.monotonic()
@@ -166,7 +167,8 @@ class TokenHarborLLM:
                 if eff:
                     if eff.lower() in ("none", "off", "disabled"):
                         body["thinking"] = {"type": "disabled"}
-                        body["chat_template_kwargs"] = {"enable_thinking": False}
+                        if self.provider_name != "nvidia":
+                            body["chat_template_kwargs"] = {"enable_thinking": False}
                     else:
                         body["reasoning"] = {"effort": eff}
                 data = None

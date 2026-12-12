@@ -127,8 +127,8 @@ def main() -> None:
     ap.add_argument("--freehand-v2", action="store_true", help="Run concept-first --freehand v2 pipeline")
     ap.add_argument("--max-turns", type=int, default=18, help="with --freehand: max tool-calling turns")
     ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
-    ap.add_argument("--provider", choices=["auto", "gemini", "tokenharbor", "openrouter", "ollama"], default="auto",
-                    help="with --freehand: agent provider (auto prefers Token Harbor, then Gemini, then Ollama)")
+    ap.add_argument("--provider", choices=["auto", "gemini", "tokenharbor", "openrouter", "ollama", "nvidia"], default="auto",
+                    help="with --freehand: agent provider")
     ap.add_argument("--seed", type=int, default=None, help="with --freehand: optional seed for creative direction sampling")
     ap.add_argument("--runs-dir", default="runs", help="parent directory for run outputs (default: runs)")
     args = ap.parse_args()

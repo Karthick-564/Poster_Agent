@@ -80,6 +80,7 @@ class _CreativeConcept(BaseModel):
     audience_feel: str = ""
     ideas: list[_CreativeIdea] = Field(default_factory=list)
     idea: str = ""
+    content_structure: str = ""
     dominant_element: str = ""
     eye_path: str = ""
     mood: str = ""
@@ -99,7 +100,7 @@ Work in these steps and show each in the JSON:
 1 MEANING: what the event name and theme mean, including language and cultural context; who it is for; what they should feel in 2 seconds. If you are unsure of a term, say so in uncertainty_notes. Do not invent.
 2 IDEAS: three ideas of different kinds (literal object, metaphor, diagram/process, cultural motif, typographic idea). For each: the image, why it expresses the meaning, and the obvious cliche it could be mistaken for.
 3 CHOOSE: pick one. Reject the cliche unless you justify it. It must read in 2 seconds, be renderable by an image model, and leave calm space for text.
-4 COMMIT: idea, dominant element, eye path (entry -> exit), mood, ground tone (light|dark|mid), palette_hexes, type_voice (from fonts_available), a plain scene description for background_art (imagery only: NO text, letters, words, typography, logos, brands, people, faces, students, quotation marks, or apostrophes; null if a supplied bg__* already exists in asset_inventory), an optional hero_cutout, photo_prep for supplied photos, and a decoration_budget (1-3). Honor brand.forbidden_grounds.
+4 COMMIT: idea, content_structure (HOW content is visually organized — e.g. dark left-column panel over photo + bold title banner; white inset card over texture + 2-column highlight blocks; clean top editorial + bottom photo fade — NEVER a single plain vertical list of lines!), dominant element, eye path (entry -> exit), mood, ground tone (light|dark|mid), palette_hexes, type_voice (from fonts_available), a plain scene description for background_art framed specifically to serve that content_structure (imagery only: NO text, letters, words, typography, logos, brands, people, faces, students, quotation marks, or apostrophes; null if a supplied bg__* already exists in asset_inventory), an optional hero_cutout, photo_prep for supplied photos, and a decoration_budget (1-3). Honor brand.forbidden_grounds.
 
 Return ONE JSON object:
 {
@@ -108,6 +109,7 @@ Return ONE JSON object:
   "audience_feel": str,
   "ideas": [{"kind": str, "image": str, "why_meaning": str, "obvious_cliche": str}],
   "idea": str,
+  "content_structure": str,
   "dominant_element": str,
   "eye_path": str,
   "mood": str,
@@ -146,9 +148,10 @@ Return JSON only:
 
 DESIGNER_SYSTEM_V2 = """You are a senior graphic designer building the committed concept in VectorCraft.
 The layout plan and the logo/QR/background are already placed and locked. Do not redesign, move, or delete them; style and refine inside the planned zones.
-Studio craft & principles:
+Studio craft & principles (build real graphic design, NEVER a plain vertical list of lines pasted on paper):
+- Follow `concept.content_structure`: build structured color blocks, elevated `card_*` surfaces, side-by-side 2-column grids for highlights/details, or a bold title banner so a viewer grasps the poster in 2 seconds.
 - One focal point; strong hierarchy (hero title 115-150pt, body 26-32pt, labels >= 20pt). Paint hero titles with `paint.setFill` gradient + subtle `stylize.dropShadow` over art or cards so they pop cleanly.
-- Highlight the key hook/tagline or CTA (`Register at ...`) inside a clean reversed accent ribbon or CTA pill when it fits the concept.
+- Highlight the key hook/tagline or CTA (`Register at ...`) inside a clean reversed accent ribbon or CTA pill.
 - Pair supplied SVG `icons` (`calendar`, `clock`, `map-pin`, highlight icons) next to date/time/venue and highlights (recolored cleanly or inside small bright pills).
 - Use soft linear `scrim_*` fades or elevated `card_*` surfaces to keep text crisp over art; two type voices at most; hold alignment axes with >= 14pt vertical gap between stacked blocks.
 Each turn after check_and_preview, before editing, write 4 lines:
@@ -581,8 +584,13 @@ async def make_poster_freehand_v2_async(
 
         # Sample logo zone luminance on bg_art (if present) to choose keyed white logo vs header strip
         safe = canvas.safe_box
-        logo_w = round(min(canvas.width * (brand.logo_rules.max_width_pct / 100.0), 238.0), 1)
+        target_w_pct = min(brand.logo_rules.max_width_pct, 42.0)
+        logo_w = round(canvas.width * (target_w_pct / 100.0), 1)
         logo_h = round(logo_w / max(rect_logo_meta.aspect, 0.5), 1)
+        max_h = canvas.height * (brand.logo_rules.max_height_pct / 100.0)
+        if logo_h > max_h:
+            logo_h = round(max_h, 1)
+            logo_w = round(logo_h * max(rect_logo_meta.aspect, 0.5), 1)
         logo_x, logo_y = round(safe.x, 1), round(safe.y, 1)
         use_keyed_logo = False
         if bg_path is not None:
@@ -620,6 +628,7 @@ async def make_poster_freehand_v2_async(
                 qr_sz = 140.0
                 qx = round(safe.right - qr_sz - qi * (qr_sz + 16.0), 1)
                 qy = round(safe.bottom - qr_sz, 1)
+                init_steps.append({"id": "draw_shape", "params": {"shape": "rectangle", "x": round(qx - 8.0, 1), "y": round(qy - 8.0, 1), "width": qr_sz + 16.0, "height": qr_sz + 16.0, "radius": 8, "fill": "#ffffff", "stroke": "none", "name": f"qr_pad_{qi}"}})
                 idx_qr = len(init_steps)
                 init_steps.append({"id": "file.place", "params": {"path": qr["path"], "rect": [qx, qy, qr_sz, qr_sz]}})
                 init_steps.append({"id": "object.setProps", "params": {"ids": [f"${idx_qr}.ids.0"], "name": f"qr_{qi}"}})

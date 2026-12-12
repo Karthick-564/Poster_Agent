@@ -985,7 +985,16 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
 
 
 def _pick_freehand_llm(model: str | None = None, provider: str = "auto"):
-    """Pin freehand designer agent to TokenHarbor deepseek-v4.1-flash:free."""
+    """Select TokenHarbor deepseek-v4.1-flash:free or NVIDIA NIM (when --provider nvidia)."""
+    if provider == "nvidia" or (model and ("nvidia/" in model.lower() or "nemotron" in model.lower())):
+        return TokenHarborLLM(
+            model=model or "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            api_url="https://integrate.api.nvidia.com/v1/chat/completions",
+            api_key_env="NVIDIA_API_KEY",
+            provider_name="nvidia",
+            default_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+            model_env="NVIDIA_MODEL",
+        )
     return TokenHarborLLM(model=model or "deepseek-v4.1-flash:free")
 
 
