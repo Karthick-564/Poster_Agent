@@ -1,92 +1,94 @@
 # Poster_Agent
 
-An agent that turns an event brief, a brand profile and supplied assets into a brand-correct poster: PNG, PDF and an editable
-`.vectorcraft` file.
+An agent that turns an event brief, a brand profile, and optional supplied assets into a print- and story-ready poster: `.png`, `.pdf`, `.svg`, and an editable `.vectorcraft` file.
 
 ```
-brief -> plan (LLM writes a concept, then picks components + content; validated against its own concept)
-      -> layout (deterministic solver; text is placed against the art once the art exists)
-      -> assets (ComfyUI: background art, object cutouts; supplied photos are only cropped / matted)
-      -> compile (native VectorCraft MCP, as a client) -> checks (OCR, contrast, logo rules, geometry, dead space)
-      -> vision critic + router + bounded refine loop -> optional polish pass
+brief + assets -> creative direction + art (ComfyUI: Qwen-Image / FLUX / Ideogram)
+               -> VectorCraft MCP client (multimodal designer or deterministic solver)
+               -> automated checks (OCR, WCAG contrast, logo rules, geometry, dead space)
 ```
+
+## Branches
+- **`freedom`** *(default / main working branch)*: multimodal `--freehand` designer driving VectorCraft MCP directly with creative direction, pre-made backdrop support (`bg__*` / `cutout__*`), and automated render checks.
+- **`main`**: classic deterministic layout-solver pipeline (`poster_agent/layout/solver.py`).
+- **`freehand-v2`**: concept-first multi-stage pipeline (`CREATIVE_DIRECTOR` → `LAYOUT_PLAN` → `DESIGNER`) with speaker group-photo selection/matting and typography macros.
+- **`zone-solver`**: experimental deterministic zone-solver spike.
+
+---
+
+## Quick Start
+
+### 1. Python Environment (Python 3.12)
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+*(Or on macOS/Linux: `python3.12 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt`)*
+
+### 2. Install Fonts (`brands/fonts/` is included)
+The repo already includes the open-source **Barlow**, **Barlow Condensed**, and **Montserrat** `.ttf` files in `brands/fonts/` (SIL OFL).
+- On a new machine, **install the fonts from `brands/fonts/` into your OS** (select all `.ttf` files in `brands/fonts/` → Right-click → *Install* on Windows, or copy to `~/.local/share/fonts/` on Linux / Font Book on macOS) so VectorCraft renders the exact weights without fallback substitution.
+
+### 3. Configure `.env`
+Copy `.env.example` to `.env` and fill in your paths and API keys:
+```powershell
+copy .env.example .env
+```
+Key variables:
+- `VECTORCRAFT_CLI`: path to your `vectorcraft-cli` binary (VectorCraft is **not** bundled in git; install it separately).
+- `TOKENHARBOR_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY`: LLM key for `--freehand` / planning (`TOKENHARBOR_MODEL=deepseek-v4.1-flash:free` by default).
+- `COMFYUI_URL`: optional ComfyUI server URL for generating backgrounds/cutouts (`--no-gen` skips generation).
+- `BACKGROUND_BACKEND`: `qwen` (recommended), `flux`, or `ideogram`.
+
+### 4. Brand Profile
+Institution logos and private brand profiles are git-ignored. Copy `brands/_example/` to `brands/<your_brand>/`, add your `brand.yaml` and logos in `brands/<your_brand>/logos/`, and set `brand: <your_brand>` in your briefs.
+
+---
+
+## Running
+
+### Freehand Designer (`freedom` mode)
+```powershell
+# From a brief folder (briefs/<name>/brief.yaml + optional assets/)
+.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand
+
+# From a one-line prompt
+.venv\Scripts\python.exe run_poster.py --prompt "Guest lecture on Robotics by Dr. Rao on 12 Oct at Main Auditorium" --brand _example --fmt story --freehand
+
+# Without ComfyUI image generation
+.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand --no-gen
+
+# Watch live in the VectorCraft desktop window, edit by hand, then re-check:
+.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand --watch
+.venv\Scripts\python.exe run_poster.py --finalize runs/<name>
+```
+
+### Classic Solver Mode
+```powershell
+.venv\Scripts\python.exe run_poster.py briefs/<name> [--no-gen] [--no-critic] [--rounds N] [--polish]
+```
+
+### Tests
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+```
+
+---
+
+## Briefs & Assets Layout
+A brief lives in `briefs/<name>/brief.yaml` with an optional `assets/` folder:
+- `speaker__<name>.jpg` / `headshot__<name>.png`: speaker portraits (cropped/matted, never altered by diffusion).
+- `bg__<label>.png`: pre-made backdrop image (skips background generation).
+- `cutout__<label>.png` / `hero__<label>.png`: pre-made transparent foreground cutout.
+
+Outputs are written to `runs/<name>/` (`<name>.png`, `<name>.pdf`, `<name>.svg`, `<name>.vectorcraft`, `plan.json`, `report.json`) and passing posters are copied to `outputs/<name>.png`.
+
+---
 
 ## Principles
-1. The VectorCraft MCP server is VectorCraft's own (`vectorcraft-cli mcp`); this repo is only an MCP **client** (a test enforces it).
-2. `PosterSpec` is the single source of truth; stages never silently override each other.
-3. Poster text is verbatim from the brief or brand profile. The LLM never writes poster copy.
-4. Logos and photos are never generated or altered by diffusion (crop / mask / brand colour treatment only).
-5. No per-brief hacks: behaviour comes from brand profiles, component definitions and the plan.
-6. Reports state only what a check actually measured.
-
-## Setup
-- Python 3.12: `python -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements.txt` (or `pip install -e .[dev]`).
-- Copy `.env.example` to `.env` and fill in your own keys / URLs (ComfyUI, Gemini, Groq, VectorCraft CLI path).
-- VectorCraft (the CLI and desktop app) is **not** included; install it separately and point `VECTORCRAFT_CLI` at it.
-- A ComfyUI server with the image models is optional: without it use `--no-gen`.
-
-## Brands
-Institution assets are deliberately **not** in this repository. A brand lives in `brands/<key>/brand.yaml` plus
-`brands/<key>/logos/`; the schema is `BrandProfile` in `poster_agent/spec/brand.py`. Create your own and the
-tests that need a brand (they are skipped when none is present) will run against it. Logo size limits
-(`logo_rules.max_width_pct`) are brand settings, not code.
-
-## Run
-```
-python run_poster.py briefs/<name> [--no-gen] [--no-critic] [--rounds N] [--polish]
-python run_poster.py briefs/<name> --watch        # draw live in the VectorCraft window; edit by hand, then:
-python run_poster.py --finalize runs/<name>       # re-export and re-check what you ended up with
-python -m pytest -q                               # fast suite;  python -m pytest -q -m slow  runs the VectorCraft render tests
-```
-The final image of every real run is also copied to `outputs/<name>.png` (indexed in `outputs/index.json` with its measured status); `outputs/` is git-ignored.
-A brief is `briefs/<name>/brief.yaml` plus an optional `assets/` folder of `kind__label.ext` files. `runs/<name>/` holds the plan of the
-kept poster (`plan.json`), the spec, `report.json` (every seed, prompt and check) and the files.
-
-## How a poster is planned
-- **Concept first.** The planner writes a short concept before any layout: the one idea, the focal point (which must be the hero
-  component), the reading order, the design devices it uses and the main contrast. The plan is rejected if it does not do what the
-  concept says, or uses a device the concept does not name.
-- **Design devices** the planner can choose: a two-tone ground (`background.panel`, a block from a named component to the bottom edge, which
-  must differ clearly in tone from the ground above it), a `PullQuote` component, a keyline frame / border, big type, a hero image, art as the ground.
-- **Art direction.** For generated art the planner writes an art director's brief (focal subject and where it sits, composition and depth,
-  graphic devices, colour roles); the system turns it into the image prompt and adds where the text will sit so those areas stay calm.
-- **Looks** (`poster_agent/plan/looks.py`) set only the ground and the type style. The header, footer, text colours and headline treatment are the planner's decisions.
-- Text is placed *after* the art exists: a placement search scores candidate layouts by the fine detail under the text and the overlap
-  with the picture's subject. Several background pictures are tried and the one the text fits best is kept; the area under the text
-  is softened locally (never the whole picture) only if it is still busy.
-
-## Image models
-The background model is set with `BACKGROUND_BACKEND` in `.env`: `qwen` (default here), `flux` or `ideogram`. Object cutouts use Qwen-Image
-and a local matte. Every generated image is OCR-screened on arrival; any lettering, including invented non-Latin glyphs, is rejected.
-
-`scripts/model_compare.py` measured the three models on the same layout (3 briefs x 2 seeds, a small test):
-
-| | real text requested: lines correct | calm areas requested |
-|---|---|---|
-| FLUX Klein | 16 / 18 | filled with invented lettering in 6 of 6 images |
-| Ideogram 4 | 15 / 18 | invented lettering in 5 of 6; sometimes blocked by its safety filter |
-| Qwen-Image 2.1 | 10 / 18 | no lettering in 6 of 6; areas about 5x calmer than the rest |
-
-So Qwen-Image paints the backgrounds and our own pipeline sets the real text. The text-matching scorer is approximate.
-
-## Scripts
-| script | what it does |
-|---|---|
-| `scripts/evaluate.py` | runs the fictional evaluation briefs (`eval/briefs/`, built by `make_eval_briefs.py`) and reports what was measured |
-| `scripts/stage1_eval.py` | stage-1 scoreboard: free-text request -> structured, verbatim brief (recall, misfiled, invented) |
-| `scripts/reference_poster.py` | asks an image model to design a whole poster (a design reference only; its text is never used) |
-| `scripts/ideogram_box_test.py` | Ideogram captions with a box per text element (and an empty-areas variant) |
-| `scripts/model_compare.py` | the table above: text accuracy and calm-area behaviour per model |
-| `scripts/design_stats.py` | headline size, text column and type tiers of any poster image, to compare designs with real posters |
-| `scripts/poster_dna.py`, `structure_demo.py` | measurement and structure demos |
-
-## Known limits
-- Logo files supplied as opaque coloured rectangles stay rectangles; transparent or vector logos are needed for a logo that sits directly on the ground.
-- Plans vary from run to run; the vision critic is lenient (it has scored posters with visible defects 10/10) and the dead-space check can
-  flag smooth dark art as empty. Treat a pass as "no failing measured check", not as design quality.
-- Generated art never contains people or text; people appear only from supplied photos.
-- Picking one person out of a supplied photo by description (`poster_agent/assets/select_person.py`) uses the local vision model and is not yet
-  validated on group photos.
+1. **VectorCraft MCP client only**: `vectorcraft-cli mcp` is launched externally; this repo never modifies VectorCraft internals.
+2. **Verbatim copy**: All printed text comes from `brief.yaml` or `brand.yaml`; the LLM never invents event facts.
+3. **Real measurements**: Reports state only what OCR, contrast, geometry, and logo checks actually measured.
 
 ## Third-party
-Icons in `brands/icons/` are from [Lucide](https://lucide.dev) (ISC/MIT). Fonts in `brands/fonts/` are Montserrat and Barlow (SIL OFL).
+Icons in `brands/icons/` are from [Lucide](https://lucide.dev) (ISC/MIT). Fonts in `brands/fonts/` are Barlow, Barlow Condensed, and Montserrat (SIL OFL).
