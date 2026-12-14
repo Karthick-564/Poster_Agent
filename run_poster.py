@@ -122,9 +122,10 @@ def main() -> None:
     ap.add_argument("--no-publish", action="store_true", help="do not copy the final image to outputs/ (evaluation and experiments)")
     ap.add_argument("--publish", action="store_true", help="copy the final image of an existing run folder (runs/<name>) to outputs/")
     ap.add_argument("--polish-only", action="store_true", help="polish an existing run folder (runs/<name>) without regenerating")
-    ap.add_argument("--freehand", action="store_true", help="Option 2: multimodal LLM designs directly inside VectorCraft with no layout solver")
+    ap.add_argument("--freehand", action="store_true", help="Alias for default freehand-v2 designer mode")
     ap.add_argument("--freehand-v1", action="store_true", help="Explicitly run legacy --freehand v1")
-    ap.add_argument("--freehand-v2", action="store_true", help="Run concept-first --freehand v2 pipeline")
+    ap.add_argument("--freehand-v2", action="store_true", help="Run concept-first --freehand v2 pipeline (default)")
+    ap.add_argument("--classic", action="store_true", help="Run the classic deterministic layout-solver pipeline instead of freehand v2")
     ap.add_argument("--max-turns", type=int, default=18, help="with --freehand: max tool-calling turns")
     ap.add_argument("--vlm-model", default=None, help="with --freehand: override model (e.g. deepseek-v4.1-flash:free or qwen3-vl:32b-instruct-q4_K_M)")
     ap.add_argument("--provider", choices=["auto", "gemini", "tokenharbor", "openrouter", "ollama", "nvidia"], default="auto",
@@ -141,7 +142,7 @@ def main() -> None:
         if text.startswith("@"):
             text = Path(text[1:]).read_text(encoding="utf-8")
         extract_llm = None
-        if args.freehand or args.freehand_v1 or args.freehand_v2:
+        if not args.classic:
             from poster_agent.freehand import _pick_freehand_llm
             extract_llm = _pick_freehand_llm(model=args.vlm_model, provider=args.provider)
         args.folder = brief_from_prompt(text, args.brand, args.fmt, args.name, llm=extract_llm)
@@ -168,8 +169,8 @@ def main() -> None:
     comfy = None if args.no_gen else ComfyClient()
     out = (ROOT / args.runs_dir) / folder.name
     watch = WatchConfig(port=args.port, pace=args.pace) if args.watch else None
-    if args.freehand_v2 or args.freehand or args.freehand_v1:
-        if args.freehand_v2 and not args.freehand_v1:
+    if not args.classic:
+        if not args.freehand_v1:
             from poster_agent.freehand_v2 import make_poster_freehand_v2
             fres = make_poster_freehand_v2(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
                                            provider=args.provider, max_turns=args.max_turns, watch=watch, name=folder.name,

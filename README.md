@@ -47,28 +47,32 @@ Institution logos and private brand profiles are git-ignored. Copy `brands/_exam
 
 ---
 
-## Running (`freehand-v2`)
+## Running (`freehand-v2` is default)
 
 ```powershell
 # Full pipeline from a brief folder (briefs/<name>/brief.yaml + optional assets/)
-.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v2
+.venv\Scripts\python.exe run_poster.py briefs/<name>
 
 # From a one-line prompt
-.venv\Scripts\python.exe run_poster.py --prompt "Guest lecture on Robotics by Dr. Rao on 12 Oct at Main Auditorium" --brand _example --fmt story --freehand-v2
+.venv\Scripts\python.exe run_poster.py --prompt "Guest lecture on Robotics by Dr. Rao on 12 Oct at Main Auditorium" --brand _example --fmt story
 
 # Without ComfyUI image generation
-.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v2 --no-gen
+.venv\Scripts\python.exe run_poster.py briefs/<name> --no-gen
 
 # Reuse an existing generated background PNG
-.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v2 --reuse-art runs/<name>/assets/background.png
+.venv\Scripts\python.exe run_poster.py briefs/<name> --reuse-art runs/<name>/assets/background.png
 
 # Group speaker photo options
-.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v2 --person 2    # pick 2nd person from left
-.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v2 --strict      # stop if group selection is ambiguous
+.venv\Scripts\python.exe run_poster.py briefs/<name> --person 2    # pick 2nd person from left
+.venv\Scripts\python.exe run_poster.py briefs/<name> --strict      # stop if group selection is ambiguous
 
 # Watch live in VectorCraft, edit by hand, then re-check:
-.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v2 --watch
+.venv\Scripts\python.exe run_poster.py briefs/<name> --watch
 .venv\Scripts\python.exe run_poster.py --finalize runs/<name>
+
+# Legacy modes
+.venv\Scripts\python.exe run_poster.py briefs/<name> --classic     # classic deterministic solver
+.venv\Scripts\python.exe run_poster.py briefs/<name> --freehand-v1 # legacy v1 single-loop designer
 ```
 
 ### Tests
