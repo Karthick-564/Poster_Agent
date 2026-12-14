@@ -199,9 +199,14 @@ def validate_ideogram_caption(c: dict) -> list[str]:
     return errs
 
 
-def qwen_subject_prompt(subject: str) -> str:
-    return (f"{subject.rstrip('. ')}. Single subject, centered, fully visible with generous margin, isolated on a plain flat "
-            "light grey studio background, soft even lighting, crisp clean edges, high detail, photorealistic render.")
+def qwen_subject_prompt(subject: str, *, style: str = "flat_vector") -> str:
+    st = (style or "flat_vector").strip().lower().replace("-", "_")
+    if st in ("photo", "duotone_photo", "photorealistic"):
+        return (f"{subject.rstrip('. ')}. Single subject, centered, fully visible with generous margin, isolated on a plain flat "
+                "light grey studio background, soft even lighting, crisp clean edges, high detail, photorealistic render.")
+    return (f"{subject.rstrip('. ')}. Flat 2D vector poster illustration, single subject centered with generous margin, "
+            "isolated on a completely plain flat solid background, crisp hard edges, bold silhouette, solid unshaded colour fills, "
+            "not photorealistic, no soft low-contrast lighting, no drop shadow.")
 
 
 # ---- FLUX 3 Klein: plain prose, no negative prompt (cfg 1) -----------------------------------------------------------------
@@ -261,12 +266,16 @@ def flux_prompt(art: ArtDirection, calm: CalmLayout | str) -> str:
         parts.append(art.style.strip().rstrip(".").capitalize() + ".")
     if art.lighting.strip():
         parts.append(art.lighting.strip().rstrip(".").capitalize() + ".")
+    is_vector = art.medium.strip().lower().replace("-", "_") in ("flat_vector", "flat vector", "geometric_vectorcraft", "paper_cut")
     colors = color_words(art.palette)
     if art.color_roles.strip():
-        parts.append(sentence("Colour roles", art.color_roles) + (f" Brand hues: {colors}." if colors else ""))
+        parts.append(sentence("Colour roles", art.color_roles) + ("" if (is_vector or not colors) else f" Brand hues: {colors}."))
     elif colors:
         parts.append(f"The colour palette is {colors}.")
-    parts.append("A full-bleed key visual with rich colour, strong depth and clear focal lighting, composed as a poster background.")
+    if is_vector:
+        parts.append("Flat 2D vector poster illustration, crisp geometric shapes, strong silhouette, subtle tonal background wash or soft layered planes in muted brand tints so the ground is styled rather than stark blank white, not photorealistic.")
+    else:
+        parts.append("A full-bleed key visual with rich colour, strong depth and clear focal lighting, composed as a poster background.")
     if calm.text:
         parts.append(calm.text.rstrip(".") + ".")
     focus = focus_phrase(calm.busy_ranges)

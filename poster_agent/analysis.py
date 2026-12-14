@@ -46,17 +46,19 @@ class ArtMap:
         ys, xs = np.mgrid[0:rows, 0:cols]
         return (float((xs * w).sum() / w.sum() + 0.5) / cols * self.width, float((ys * w).sum() / w.sum() + 0.5) / rows * self.height)
 
-    def subject_box(self, thresh: float = 0.5) -> tuple[float, float, float, float] | None:
-        """(x, y, w, h) bounding box of salient cells (> thresh) in canvas points, or None."""
-        mask = self.subject > thresh
+    def subject_box(self, thresh: float = 0.4, margin_pct: float = 0.04) -> tuple[float, float, float, float] | None:
+        """(x, y, w, h) bounding box of salient/contrast cells (including glows) + margin_pct padding, in canvas points."""
+        mask = (self.subject > thresh) | (self.busy > 0.30)
         if mask.sum() < 0.01 * mask.size:
             return None
         rows, cols = mask.shape
         ys, xs = np.where(mask)
-        x0 = float(xs.min()) / cols * self.width
-        x1 = float(xs.max() + 1) / cols * self.width
-        y0 = float(ys.min()) / rows * self.height
-        y1 = float(ys.max() + 1) / rows * self.height
+        mx = margin_pct * self.width
+        my = margin_pct * self.height
+        x0 = max(0.0, float(xs.min()) / cols * self.width - mx)
+        x1 = min(self.width, float(xs.max() + 1) / cols * self.width + mx)
+        y0 = max(0.0, float(ys.min()) / rows * self.height - my)
+        y1 = min(self.height, float(ys.max() + 1) / rows * self.height + my)
         return (x0, y0, x1 - x0, y1 - y0)
 
 

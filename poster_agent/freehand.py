@@ -64,6 +64,7 @@ class _HeroSpec(BaseModel):
 
 class _PhotoPrep(BaseModel):
     asset_id: str
+    person_selector: str | None = None  # e.g. "second person from left" for group photos
     framing: str | None = None  # face | head | head_and_shoulders | half_body
     cutout: bool = False
 
@@ -602,8 +603,8 @@ def _evaluate_design_checks(
 
     # 3. decorative shapes <= decoration_budget (default 3)
     budget = int((design_direction or {}).get("decoration_budget", 3))
-    exempt_prefixes = ("scrim", "fade", "header", "card", "panel", "navy", "cta", "logo", "qr", "bg", "inset")
-    exempt_suffixes = ("_bg", "_mask", "_shadow", "-card", "-panel", "-edge")
+    exempt_prefixes = ("scrim", "fade", "header", "footer", "slab", "card", "panel", "navy", "cta", "logo", "qr", "bg", "inset", "rule", "divider", "strip", "hero", "art", "badge", "bullet", "dot", "pill", "frame", "box", "bar")
+    exempt_suffixes = ("_bg", "_mask", "_shadow", "-card", "-panel", "-edge", "_slab", "_footer")
     shape_kinds = ("Path", "Shape", "Rectangle", "Rounded Rectangle", "Ellipse", "Polygon", "Star", "Line", "Compound Path")
     deco_nodes: list[str] = []
     icon_count = 0
@@ -817,15 +818,50 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
                 f"typography is crammed into one zone (y={min_ty:.0f}..{max_ty:.0f} on {canvas.height:.0f}pt canvas): "
                 f"place headline/eyebrow in the upper zone (y <= 450) and spread highlights/details across middle and lower zones"
             )
-    # 2. Text-vs-text overlap (exempt intentional low-opacity or stroked-outline watermark display layers)
+    # 2. Text-vs-text rendered ink overlap & minimum gap (0.25 * smaller font size)
+    def _ink_box(n: dict[str, Any]) -> Box:
+        b = _box_of(n)
+        txt = str(n.get("text") or "").strip()
+        sz = float(n.get("size") or (b.h * 0.72))
+        if not txt or "\n" in txt:
+            return b
+        try:
+            f_path = pt._measurer._font_path(str(n.get("font") or "Barlow"), str(n.get("style") or "Regular"))
+            if f_path:
+                from PIL import ImageFont
+                font = ImageFont.truetype(str(f_path), max(8, int(round(sz))))
+                gb = font.getbbox(txt)
+                gw, gh = float(gb[2] - gb[0]), float(gb[3] - gb[1])
+                if gw > 1.0 and gh > 1.0:
+                    # Anchor ink box horizontally to b (respecting justify) and vertically inside b
+                    ix = b.x if b.w <= gw + 6.0 else b.x + max(0.0, (b.w - gw) * 0.5 if str(n.get("justify", "")).lower() == "center" else 0.0)
+                    iy = b.y + max(0.0, (b.h - gh) * 0.35)
+                    return Box(x=ix, y=iy, w=min(b.w, gw), h=min(b.h, gh))
+        except Exception:
+            pass
+        return b
+
     overlaps = []
     for i, a in enumerate(active_type):
-        ba = _box_of(a)
+        if "intentional_overlap" in str(a.get("name") or "").lower():
+            continue
+        ba = _ink_box(a)
+        sza = float(a.get("size") or (ba.h * 0.72))
         for c in active_type[i + 1:]:
-            bc = _box_of(c)
+            if "intentional_overlap" in str(c.get("name") or "").lower():
+                continue
+            bc = _ink_box(c)
+            szc = float(c.get("size") or (bc.h * 0.72))
             area = ba.intersection_area(bc)
-            if area > 0.04 * min(ba.w * ba.h, bc.w * bc.h):
-                overlaps.append(f"id={a.get('id')} & id={c.get('id')} ({area:.0f}pt²)")
+            if area > 0.0:
+                overlaps.append(f"id={a.get('id')} & id={c.get('id')} (ink {area:.0f}pt²)")
+            else:
+                horiz_overlap = min(ba.right, bc.right) - max(ba.x, bc.x)
+                if horiz_overlap > 4.0:
+                    vgap = max(bc.y - ba.bottom, ba.y - bc.bottom)
+                    min_req = 0.25 * min(sza, szc)
+                    if 0.0 <= vgap < min_req:
+                        overlaps.append(f"id={a.get('id')} & id={c.get('id')} (gap {vgap:.1f}pt < {min_req:.1f}pt)")
     if overlaps:
         errors.append(f"text overlap (delete duplicates with edit.clear or move with object.move): {overlaps[:4]}")
 
@@ -965,8 +1001,8 @@ def _evaluate_render(png: Path, svg: Path, brief: Brief, brand: BrandProfile, ca
     if not has_bg_art and (emp.empty_fraction > 0.28 or emp.largest_fraction > 0.18 or emp.longest_band_fraction > 0.05):
         errors.append(f"plain-ground dead space too high: {emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}, band {emp.longest_band_fraction:.0%}")
     elif has_bg_art:
-        if emp.empty_fraction > 0.45 or emp.largest_fraction > 0.32:
-            errors.append(f"poster has too much empty dead space ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}): enlarge display type, cutouts, or metadata blocks")
+        if emp.empty_fraction > 0.45 or emp.largest_fraction > 0.32 or emp.longest_band_fraction > 0.12:
+            errors.append(f"poster has too much empty dead space ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%}, band {emp.longest_band_fraction:.0%}): enlarge display type, cutouts, or metadata blocks")
         elif emp.empty_fraction > 0.32 or emp.largest_fraction > 0.20:
             warnings.append(f"moderate whitespace ({emp.empty_fraction:.0%} empty, largest {emp.largest_fraction:.0%})")
 

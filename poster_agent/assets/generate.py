@@ -252,10 +252,10 @@ class AssetGenerator:
                             prompt=info.prompt), info
         raise AssetError(f"{asset_id}: no usable background after {attempts} attempts ({'; '.join(rejected)})")
 
-    def hero_cutout(self, asset_id: str, subject: str, *, aspect: str = "1:1", seed: int | None = None,
-                    attempts: int = ATTEMPTS, seed_offset: int = 0) -> tuple[AssetRef, GenInfo]:
+    def hero_cutout(self, asset_id: str, subject: str, *, aspect: str = "1:1", style: str = "flat_vector",
+                    seed: int | None = None, attempts: int = ATTEMPTS, seed_offset: int = 0) -> tuple[AssetRef, GenInfo]:
         w, h = ASPECT_SIZES.get(aspect, ASPECT_SIZES["1:1"])
-        prompt = qwen_subject_prompt(subject)
+        prompt = qwen_subject_prompt(subject, style=style)
         base_seed = seed if seed is not None else derived_seed(asset_id, prompt, aspect) + seed_offset
         rejected: list[str] = []
         for k in range(attempts):  # a refusal banner, baked-in text or a failed matte gets a new seed
