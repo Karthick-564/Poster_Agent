@@ -11,10 +11,10 @@ brief + assets -> Stage 1 Creative Director (concept, space budget, hero/art dir
 ```
 
 ## Branches
-- **`freehand-v2`** *(main working branch)*: concept-first multi-stage pipeline (`--freehand-v2`) with speaker group-photo selection/matting, typography macros, and ink-bbox checks.
+- **`main`** *(default)*: concept-first multi-stage `freehand-v2` pipeline with speaker group-photo selection/matting, typography macros, and ink-bbox checks.
 - **`zone-solver`**: experimental deterministic `zone_solver` + `place_in_zone` branch.
 - **`freedom`**: legacy single-loop `--freehand` designer.
-- **`main`**: classic deterministic layout-solver pipeline (`poster_agent/layout/solver.py`).
+- **`classic-solver`**: original deterministic layout-solver pipeline (`poster_agent/layout/solver.py`).
 
 ---
 
