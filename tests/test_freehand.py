@@ -130,7 +130,7 @@ def test_evaluate_render_unescapes_svg_html_entities(tmp_path):
     png = tmp_path / "poster.png"
     im = Image.new("RGB", (round(canvas.width * canvas.export_scale), round(canvas.height * canvas.export_scale)), (20, 30, 60))
     draw = ImageDraw.Draw(im)
-    for y in range(720, im.height, 80):
+    for y in range(360, im.height, 80):
         draw.rectangle([80, y, im.width - 80, y + 32], fill=(55, 85, 130))
     im.save(png)
     svg = tmp_path / "poster.svg"
@@ -513,3 +513,171 @@ def test_freehand_v2_validation_keyed_logo_and_locked_ids(tmp_path):
         assert kim.mode == "RGBA"
         assert kim.getpixel((0, 0))[3] == 0  # corner plate keyed out to transparent
     assert Path("data/cache/logos/kct_white_keyed_preview.png").exists()
+
+
+def test_premeasure_for_layout_and_stale_detection():
+    from poster_agent.freehand_v2 import _check_stale_measurements, _fallback_layout_plan, _premeasure_for_layout
+
+    brand = load_brand("kct")
+    canvas = CanvasSpec.from_format("story", brand.safe_margin_pct)
+    brief = Brief(brand="kct", event_title="VASANTOTSAV 2027", date="Saturday, 20 March 2027", cta="Register at www.kct.ac.in/v")
+    lp = _fallback_layout_plan(canvas)
+    fonts = _available_fonts_summary()
+    pm = _premeasure_for_layout(brief, canvas, lp, {"type_voice": "Georgia Bold + Barlow Regular"}, fonts)
+    assert pm["implied_sizes"]["body_pt"] >= 28.0
+    assert pm["implied_sizes"]["label_min_pt"] >= 20.0
+    assert any(it["field"] == "event_title" for it in pm["items"])
+
+    # Simulate stale rendered size/width
+    stale_info = {
+        "layers": [{
+            "children": [{
+                "id": 10, "kind": "Type", "visible": True, "text": "VASANTOTSAV 2027",
+                "font": "Georgia", "size": 90.0, "bounds": {"x": 60, "y": 300, "width": 500.0, "height": 110},
+            }]
+        }]
+    }
+    notes = _check_stale_measurements(stale_info, pm)
+    assert len(notes) == 1 and "stale measurement" in notes[0]
+
+
+def test_extract_person_from_group_and_content_roles():
+    from PIL import Image
+    from poster_agent.assets.person import extract_person_from_group
+    from poster_agent.content_roles import build_list_with_markers_steps, classify_content_roles
+    from poster_agent.ingest import Brief
+    from poster_agent.spec import CanvasSpec
+
+    class _MockVL:
+        def generate_json(self, system, prompt, images=None, **kwargs):
+            assert images and len(images) == 1
+            return {"found": True, "bbox_norm": [250, 100, 500, 900], "reason": "second person from left"}
+
+    im = Image.new("RGB", (1000, 800), (220, 220, 220))
+    cropped, info = extract_person_from_group(im, _MockVL(), "second person from left")
+    assert info["found"] is True
+    assert info["bbox_norm"] == [250.0, 100.0, 500.0, 900.0]
+    assert 250 <= cropped.width <= 320 and 640 <= cropped.height <= 740
+
+    brief = Brief(
+        brand="kct",
+        event_title="Animal Welfare Forum",
+        organizer="OSA",
+        tagline="Love and care",
+        subtitle="A long student-led initiative dedicated to protecting animals on campus and beyond.",
+        theme_lines=["Rescue and care for stray animals", "Organize adoption drives & vaccination camps", "Volunteer with shelters & NGOs"],
+        contact_lines=["Call: 93636 32214", "Teams: Animal Welfare Forum"],
+    )
+    cr = classify_content_roles(brief, CanvasSpec.from_format("story"))
+    assert len(cr["groups"]) <= 3 and cr["footer"] is not None
+    steps = build_list_with_markers_steps(x=60, y=1200, width=800, items=brief.theme_lines, item_gap=20.0)
+    ys = [s["params"]["y"] for s in steps if s["id"] == "text.create"]
+    assert len(ys) == 3 and ys[1] - ys[0] >= 48.0 and ys[2] - ys[1] >= 48.0
+
+
+def test_speaker_photo_pipeline_and_typography_macros(tmp_path):
+    from PIL import Image
+    from poster_agent.assets.person import _parse_ordinal, detect_all_faces_sorted, process_speaker_photo
+    from poster_agent.content_roles import (
+        build_date_strip_steps,
+        build_eyebrow_steps,
+        build_speaker_card_steps,
+        build_title_two_tone_steps,
+        evaluate_content_role_checks,
+    )
+
+    assert _parse_ordinal("second from left", 3) == 2
+    assert _parse_ordinal("4th from left", 5) == 4
+    assert _parse_ordinal("last", 3) == 3
+
+    # Mock VL that returns 3 faces unsorted, verify left-to-right sort + ordinal + resolution gate -> circle
+    class _MockFaceVL:
+        def generate_json(self, system, prompt, images=None, **kwargs):
+            if "face box" in prompt.lower():
+                return {"faces_norm": [[700, 100, 760, 170], [100, 100, 160, 170], [400, 100, 460, 170]]}
+            return {"person": 2, "reason": "middle"}
+
+    src = tmp_path / "group.png"
+    im = Image.new("RGB", (500, 333), (200, 210, 220))
+    im.save(src)
+    faces, method = detect_all_faces_sorted(im, llm=_MockFaceVL())
+    assert len(faces) == 3
+    assert faces[0].x < faces[1].x < faces[2].x
+
+    res = process_speaker_photo(
+        src, tmp_path / "out", "grp",
+        llm=_MockFaceVL(),
+        selection={"method": "ordinal", "value": "second from left"},
+        requested_treatment="cutout_bleed",
+        run_dir=tmp_path / "run_ord",
+    )
+    assert res["chosen_person"] == 2
+    assert res["photo_selection"] == "ordinal"
+    assert res["upscale_ratio"] > 2.0
+    assert res["treatment"] == "circle"
+    assert Path(res["crop_preview"]).exists()
+    assert Path(res["matte_preview"]).exists()
+    assert (tmp_path / "run_ord" / "crop.png").exists()
+    assert (tmp_path / "run_ord" / "matte.png").exists()
+    assert (tmp_path / "run_ord" / "selection.json").exists()
+
+    # Ambiguous multi-face with no selection -> guessed largest/most central face
+    res_amb = process_speaker_photo(src, tmp_path / "out", "grp_amb", llm=_MockFaceVL(), run_dir=tmp_path / "run_amb")
+    assert res_amb["photo_selection"] == "guessed"
+    assert res_amb["chosen_person"] == 2
+    assert json.loads((tmp_path / "run_amb" / "selection.json").read_text())["photo_selection"] == "guessed"
+
+    # Override --person 3
+    res_ovr = process_speaker_photo(src, tmp_path / "out", "grp_ovr", llm=_MockFaceVL(), person_override=3)
+    assert res_ovr["chosen_person"] == 3
+    assert res_ovr["photo_selection"] == "flag"
+    assert "override" in res_ovr["reason"]
+
+    # stack_text macro
+    from poster_agent.content_roles import build_stack_text_steps
+    st_steps = build_stack_text_steps(
+        x=60, y=500, width=500,
+        items=[{"text": "21 DEC 2024", "size": 44, "style": "Bold"}, {"text": "AV HALL", "size": 28, "style": "Regular"}],
+    )
+    st_ys = [s["params"]["y"] for s in st_steps if s["id"] == "text.create"]
+    assert len(st_ys) == 2 and st_ys[1] - st_ys[0] >= 55.0
+
+    # New 4 macros
+    sc = build_speaker_card_steps(x=60, y=900, width=420, name="Dr. A. Rao", role="Keynote Speaker")
+    assert any(s["id"] == "text.create" and s["params"]["size"] == 44.0 for s in sc)
+    assert any(s["id"] == "draw_shape" and s["params"]["name"] == "rule_speaker" for s in sc)
+
+    ds = build_date_strip_steps(x=60, y=700, width=600, date_text="21 DEC 2024", time_text="10:30 AM", venue_text="AV HALL")
+    assert any(s["id"] == "draw_shape" and s["params"]["name"] == "bar_date_sep" for s in ds)
+
+    eb = build_eyebrow_steps(x=60, y=240, width=600, text="Guest Lecture")
+    assert eb[1]["params"]["tracking"] == 240
+
+    tt = build_title_two_tone_steps(x=60, y=300, width=800, lines=["AI in", "Agriculture"])
+    assert len([s for s in tt if s["id"] == "text.create"]) == 2
+
+    # 5 new checks in evaluate_content_role_checks
+    brief = Brief(brand="kct", event_title="AI in Agriculture", speakers=[{"name": "Dr. A. Rao", "role": "Keynote"}])
+    canvas = CanvasSpec.from_format("story")
+    bad_info = {
+        "layers": [{
+            "children": [
+                {"id": 1, "kind": "Image", "name": "speaker_photo", "bounds": {"x": 650, "y": 900, "width": 350, "height": 400}},
+                {"id": 2, "kind": "Type", "text": "AI in Agriculture", "font": "Barlow", "style": "Regular", "size": 32, "fill": "#1e2842", "bounds": {"x": 80, "y": 250, "width": 500, "height": 50}},
+                {"id": 3, "kind": "Type", "text": "Dr. A. Rao", "font": "Barlow", "style": "Regular", "size": 32, "fill": "#1e2842", "bounds": {"x": 80, "y": 320, "width": 300, "height": 40}},
+                {"id": 4, "kind": "Type", "text": "21 DEC 2024", "font": "Barlow", "style": "Regular", "size": 32, "fill": "#1e2842", "bounds": {"x": 660, "y": 920, "width": 300, "height": 40}},
+                {"id": 5, "kind": "Shape", "name": "divider", "bounds": {"x": 80, "y": 364, "width": 300, "height": 3}},
+            ]
+        }]
+    }
+    chk = evaluate_content_role_checks(
+        bad_info, brief, canvas,
+        photo_preps=[{"asset": "speaker_photo", "upscale_ratio": 3.0, "matte_messy": False, "treatment": "cutout_bleed"}],
+        matte_boxes=[{"x": 650, "y": 900, "w": 350, "h": 400, "name": "speaker_photo"}],
+    )
+    assert not chk["passed"]
+    assert chk["checks"]["style_variety"]["passed"] is False
+    assert chk["checks"]["speaker_adjacency"]["passed"] is False
+    assert chk["checks"]["photo_quality_gate"]["passed"] is False
+    assert chk["checks"]["no_text_over_matte"]["passed"] is False
+    assert chk["checks"]["divider_clearance"]["passed"] is False

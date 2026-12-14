@@ -176,15 +176,14 @@ class TokenHarborLLM:
                 for attempt in range(self.retries + 1):
                     try:
                         r = await client.post(self.api_url, headers=self._headers(), json=body)
-                    except httpx.HTTPError as e:
-                        last = f"network error: {type(e).__name__}: {str(e)[:140]}"
-                    else:
                         if r.is_success:
                             data = r.json()
                             break
                         last = f"HTTP {r.status_code}: {r.text[:400]}"
                         if r.status_code not in RETRY_STATUS:
                             break
+                    except (httpx.HTTPError, ValueError, json.JSONDecodeError) as e:
+                        last = f"network/json error: {type(e).__name__}: {str(e)[:140]}"
                     await asyncio.sleep(retry_delay(last) or 2 ** attempt * 2)
                 if data is None:
                     raise LLMError(f"{self.name} failed on turn {turn}: {last}")

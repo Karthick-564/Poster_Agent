@@ -131,6 +131,9 @@ def main() -> None:
                     help="with --freehand: agent provider")
     ap.add_argument("--seed", type=int, default=None, help="with --freehand: optional seed for creative direction sampling")
     ap.add_argument("--runs-dir", default="runs", help="parent directory for run outputs (default: runs)")
+    ap.add_argument("--reuse-art", type=Path, default=None, help="with --freehand-v2: reuse an existing background PNG instead of regenerating")
+    ap.add_argument("--person", type=int, default=None, help="with --freehand-v2: manual 1-based left-to-right person index override for group photos")
+    ap.add_argument("--strict", action="store_true", help="with --freehand-v2: stop if speaker photo selection is ambiguous")
     args = ap.parse_args()
 
     if args.prompt:
@@ -169,7 +172,8 @@ def main() -> None:
         if args.freehand_v2 and not args.freehand_v1:
             from poster_agent.freehand_v2 import make_poster_freehand_v2
             fres = make_poster_freehand_v2(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
-                                           provider=args.provider, max_turns=args.max_turns, watch=watch, name=folder.name)
+                                           provider=args.provider, max_turns=args.max_turns, watch=watch, name=folder.name,
+                                           reuse_art=args.reuse_art, person_override=args.person, strict=args.strict)
         else:
             from poster_agent.freehand import make_poster_freehand
             fres = make_poster_freehand(brief, brand, inventory, out, comfy=comfy, model=args.vlm_model,
