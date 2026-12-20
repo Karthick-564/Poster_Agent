@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import re
+import sys
 from pathlib import Path
 
 from poster_agent.assets import ComfyClient
@@ -100,7 +101,15 @@ def run_variants(folder: Path, args) -> None:
 
 
 def main() -> None:
+    if "--freehand-v3" in sys.argv[1:]:
+        from poster_agent.freehand_v3.__main__ import main as run_v3
+        argv = sys.argv[1:]
+        argv.remove("--freehand-v3")
+        run_v3(argv)
+        return
     ap = argparse.ArgumentParser()
+    ap.add_argument("--freehand-v3", action="store_true",
+                    help="Use the artwork-aware designer. See --freehand-v3 --help for its options")
     ap.add_argument("--prompt", help="free-text requirement (or @file.txt); the brief is extracted from it and saved to briefs/<name>/")
     ap.add_argument("--brand", default="kct", help="with --prompt: brand profile")
     ap.add_argument("--format", dest="fmt", default=None, help="with --prompt: story | fourfive | square")

@@ -1,5 +1,8 @@
 # Poster_Agent
 
+Try the [experimental Freehand v3 workflow](docs/freehand_v3.md) for editable, artwork-aware
+designs from local plans or the optional DeepSeek and ComfyUI pipeline.
+
 An agent that turns an event brief, a brand profile and supplied assets into a brand-correct poster: PNG, PDF and an editable
 `.vectorcraft` file.
 
@@ -90,4 +93,3 @@ So Qwen-Image paints the backgrounds and our own pipeline sets the real text. Th
 
 ## Third-party
 Icons in `brands/icons/` are from [Lucide](https://lucide.dev) (ISC/MIT). Fonts in `brands/fonts/` are Montserrat and Barlow (SIL OFL).
-  
