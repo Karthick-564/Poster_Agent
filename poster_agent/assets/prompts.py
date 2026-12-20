@@ -250,6 +250,79 @@ def focus_phrase(ranges: list[tuple[int, int]]) -> str:
     return f"in the {where} {size} of the frame"
 
 
+HANDMADE_STYLE_PRESETS: dict[str, dict[str, Any]] = {
+    "warm_monoline_craft": {
+        "name": "warm_monoline_craft",
+        "ground": "#f3dec8",
+        "text": "#3b2314",
+        "accent": "#7b1123",
+        "tone": "light",
+        "prompt_cue": (
+            "Handmade editorial poster illustration with uniform warm monoline ink linework, "
+            "3-to-4 flat tonal fills, subtle halftone dot-grid corner texture, and a warm sandstone-cream "
+            "tinted wash ground (never blank white), fading softly into calm text space."
+        ),
+        "design_elements": ["outer hairline frame", "3-column icon accent cards", "dotted horizontal dividers"],
+        "preferred_layouts": ["top_cards_bottom_art", "bottom_bleed_fade", "stack"],
+    },
+    "clean_editorial_card": {
+        "name": "clean_editorial_card",
+        "ground": "#f4f8fb",
+        "text": "#0f2942",
+        "accent": "#0099b8",
+        "tone": "light",
+        "prompt_cue": (
+            "Clean editorial poster illustration on a soft ice-blue tinted wash ground with subtle "
+            "radial halftone dot fade or sweeping curved wireframe lines, crisp flat-vector silhouette, "
+            "and a smooth upward gradient fade into the calm text zone."
+        ),
+        "design_elements": ["solid outer brand border", "dotted horizontal dividers", "soft inner card"],
+        "preferred_layouts": ["framed_inner_card", "bottom_bleed_fade", "two_column"],
+    },
+    "modern_campus_summit": {
+        "name": "modern_campus_summit",
+        "ground": "#f5f9fc",
+        "text": "#0c2340",
+        "accent": "#f5a623",
+        "tone": "light",
+        "prompt_cue": (
+            "Modern campus editorial illustration with clean two-tone navy and pale sky wash planes, "
+            "crisp flat shapes, subtle geometric grid accents, and generous calm negative space."
+        ),
+        "design_elements": ["hairline grid dividers", "dashed curved accent path", "solid accent CTA pill"],
+        "preferred_layouts": ["speaker_grid_or_row", "split_40_60", "offset"],
+    },
+    "dark_scrim_feature": {
+        "name": "dark_scrim_feature",
+        "ground": "#12161f",
+        "text": "#ffffff",
+        "accent": "#7e1d3f",
+        "tone": "dark",
+        "prompt_cue": (
+            "Rich atmospheric editorial illustration with deep moody lighting on the right half and a "
+            "calm dark charcoal-navy scrim zone on the left half for crisp light typography."
+        ),
+        "design_elements": ["solid title ribbon bar", "left dark scrim overlay", "thin light accent rule"],
+        "preferred_layouts": ["left_overlay_column", "bleed_corners"],
+    },
+}
+
+
+def resolve_handmade_preset(preset_or_genre: str | None) -> dict[str, Any]:
+    """Return a sample-derived handmade style preset matching a preset name or event genre."""
+    key = (preset_or_genre or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if key in HANDMADE_STYLE_PRESETS:
+        return HANDMADE_STYLE_PRESETS[key]
+    genre_map = {
+        "cultural_fest": "warm_monoline_craft",
+        "workshop": "warm_monoline_craft",
+        "technical_talk": "modern_campus_summit",
+        "formal_lecture": "clean_editorial_card",
+        "sports": "dark_scrim_feature",
+    }
+    return HANDMADE_STYLE_PRESETS[genre_map.get(key, "warm_monoline_craft")]
+
+
 def flux_prompt(art: ArtDirection, calm: CalmLayout | str) -> str:
     """Prose caption for FLUX. Describes the scene and where it is busy/calm as a picture, never as a rule or a negation."""
     if isinstance(calm, str):
@@ -266,13 +339,28 @@ def flux_prompt(art: ArtDirection, calm: CalmLayout | str) -> str:
         parts.append(art.style.strip().rstrip(".").capitalize() + ".")
     if art.lighting.strip():
         parts.append(art.lighting.strip().rstrip(".").capitalize() + ".")
-    is_vector = art.medium.strip().lower().replace("-", "_") in ("flat_vector", "flat vector", "geometric_vectorcraft", "paper_cut")
+    med_norm = art.medium.strip().lower().replace("-", "_").replace(" ", "_")
+    is_handmade = med_norm in (
+        "handmade_illustration",
+        "handmade",
+        "editorial_illustration",
+        "flat_vector",
+        "paper_cut",
+    )
+    is_vector = is_handmade or med_norm == "geometric_vectorcraft"
     colors = color_words(art.palette)
     if art.color_roles.strip():
         parts.append(sentence("Colour roles", art.color_roles) + ("" if (is_vector or not colors) else f" Brand hues: {colors}."))
     elif colors:
         parts.append(f"The colour palette is {colors}.")
-    if is_vector:
+    if is_handmade:
+        parts.append(
+            "Handmade editorial poster illustration with clean monoline ink linework, "
+            "3-to-4 flat tonal fills, subtle halftone dot-grid corner texture, and a softly tinted "
+            "brand wash ground (never stark blank white), fading smoothly into the calm text space; "
+            "not photorealistic."
+        )
+    elif is_vector:
         parts.append("Flat 2D vector poster illustration, crisp geometric shapes, strong silhouette, subtle tonal background wash or soft layered planes in muted brand tints so the ground is styled rather than stark blank white, not photorealistic.")
     else:
         parts.append("A full-bleed key visual with rich colour, strong depth and clear focal lighting, composed as a poster background.")

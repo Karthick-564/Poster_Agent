@@ -338,9 +338,9 @@ def measure_group(group: Group, width: float, canvas: CanvasSpec, *, mode: str =
         vn = str(group.payload.get("venue") or "")
         h_dt = _measure_text_h(dt, "Barlow", "Bold", dsz, width, leading=1.15) if dt else 0.0
         h_vn = (_measure_text_h(vn, "Barlow", "Regular", bsz, width, leading=1.18) + 10.0 * scale) if vn else 0.0
-        tot = h_dt + h_vn
+        tot = h_dt + h_vn + 24.0 * scale
         return MeasureResult(
-            min_h=round(tot * 0.85, 1), pref_h=round(tot, 1), max_h=round(tot * 1.15, 1),
+            min_h=round(max(tot, 138.0 * scale), 1), pref_h=round(max(tot * 1.15, 158.0 * scale), 1), max_h=round(max(tot * 1.25, 180.0 * scale), 1),
             min_w=300.0 * scale, role_sizes={"date": dsz, "body": bsz},
         )
 
@@ -373,7 +373,11 @@ def measure_group(group: Group, width: float, canvas: CanvasSpec, *, mode: str =
 
 # ---- 4 & 5. Arrangement Catalogue & Solver ------------------------------------------------------
 
-def _obstacles_for(canvas: CanvasSpec, ci: ContentInventory) -> dict[str, Box]:
+def _obstacles_for(
+    canvas: CanvasSpec,
+    ci: ContentInventory,
+    subject_box: dict[str, Any] | list[float] | None = None,
+) -> dict[str, Box]:
     safe = canvas.safe_box
     obs: dict[str, Box] = {
         "logo": Box(x=safe.x, y=safe.y, w=round(canvas.width * 0.42, 1), h=round(canvas.height * 0.105, 1)),
@@ -381,6 +385,14 @@ def _obstacles_for(canvas: CanvasSpec, ci: ContentInventory) -> dict[str, Box]:
     if ci.has_qr:
         qr_sz = round(148.0 * (canvas.height / 1920.0), 1)
         obs["qr"] = Box(x=safe.right - qr_sz, y=safe.bottom - qr_sz, w=qr_sz, h=qr_sz)
+    if isinstance(subject_box, (list, tuple)) and len(subject_box) == 4:
+        sx, sy, sw, sh = [float(v) for v in subject_box]
+        if sw > 10 and sh > 10:
+            obs["subject"] = Box(x=round(sx, 1), y=round(sy, 1), w=round(sw, 1), h=round(sh, 1))
+    elif isinstance(subject_box, dict) and all(k in subject_box for k in ("x", "y", "w", "h")):
+        sx, sy, sw, sh = float(subject_box["x"]), float(subject_box["y"]), float(subject_box["w"]), float(subject_box["h"])
+        if sw > 10 and sh > 10:
+            obs["subject"] = Box(x=round(sx, 1), y=round(sy, 1), w=round(sw, 1), h=round(sh, 1))
     return obs
 
 
@@ -499,6 +511,86 @@ def _build_arrangements(groups: list[Group], ci: ContentInventory) -> list[tuple
             kids.append(ArrangementNode(kind="group", group_id=b, align="left"))
         out.append(("offset", "offset", ArrangementNode(kind="stack", children=kids, align="left")))
 
+    # 7. Sample-inspired: Top cards + bottom art (Koffee & Konversations)
+    if "art" in gmap or sp_ids:
+        kids = []
+        if "identity" in gmap:
+            kids.append(ArrangementNode(kind="group", group_id="identity", align="center"))
+        if len(mid_ids) >= 2:
+            kids.append(ArrangementNode(
+                kind="row",
+                children=[ArrangementNode(kind="group", group_id=m, align="left") for m in mid_ids[:2]],
+                weights=[0.5, 0.5], align="left",
+            ))
+            for m in mid_ids[2:]:
+                kids.append(ArrangementNode(kind="group", group_id=m, align="left"))
+        else:
+            for m in mid_ids:
+                kids.append(ArrangementNode(kind="group", group_id=m, align="center"))
+        for b in bot_ids:
+            kids.append(ArrangementNode(kind="group", group_id=b, align="center"))
+        bottom_hero = _sp_node("center") if sp_ids else ArrangementNode(kind="group", group_id="art", align="center")
+        kids.append(ArrangementNode(kind="bleed", children=[bottom_hero], bleed_edge="bottom", align="center"))
+        out.append(("top_cards_bottom_art", "top_cards_bottom_art", ArrangementNode(kind="stack", children=kids, align="center")))
+
+    # 7b. Sample-inspired: Top art + bottom text (art first at top, all text in calm bottom half)
+    if "art" in gmap and not sp_ids:
+        kids = [ArrangementNode(kind="group", group_id="art", align="center")]
+        if "identity" in gmap:
+            kids.append(ArrangementNode(kind="group", group_id="identity", align="center"))
+        for m in mid_ids:
+            kids.append(ArrangementNode(kind="group", group_id=m, align="center"))
+        for b in bot_ids:
+            kids.append(ArrangementNode(kind="group", group_id=b, align="center"))
+        out.append(("art_top_text_bottom", "art_top_text_bottom", ArrangementNode(kind="stack", children=kids, align="center", gap_pct=0.020)))
+
+    # 7c. Identity + art + text
+    if "art" in gmap and not sp_ids:
+        kids = []
+        if "identity" in gmap:
+            kids.append(ArrangementNode(kind="group", group_id="identity", align="center"))
+        kids.append(ArrangementNode(kind="group", group_id="art", align="center"))
+        for m in mid_ids:
+            kids.append(ArrangementNode(kind="group", group_id=m, align="center"))
+        for b in bot_ids:
+            kids.append(ArrangementNode(kind="group", group_id=b, align="center"))
+        out.append(("top_art_bottom_type", "top_art_bottom_type", ArrangementNode(kind="stack", children=kids, align="center", gap_pct=0.028)))
+
+    # 8. Sample-inspired: Left overlay column (Foundation of Audio Production)
+    if "art" in gmap and not sp_ids:
+        left_kids = [ArrangementNode(kind="group", group_id=gid, align="left") for gid in (["identity"] + mid_ids + bot_ids) if gid in gmap]
+        left_col = ArrangementNode(kind="stack", children=left_kids, align="left")
+        right_art = ArrangementNode(kind="group", group_id="art", align="right")
+        out.append(("left_overlay_column", "left_overlay_column", ArrangementNode(kind="row", children=[left_col, right_art], weights=[0.50, 0.50], align="left")))
+
+    # 9. Sample-inspired: Framed inner card (Expert Talk Session)
+    kids = []
+    if "identity" in gmap:
+        kids.append(ArrangementNode(kind="group", group_id="identity", align="center"))
+    spn = _sp_node("center")
+    if spn:
+        kids.append(spn)
+    for m in mid_ids:
+        kids.append(ArrangementNode(kind="group", group_id=m, align="center"))
+    if "art" in gmap and not sp_ids:
+        kids.append(ArrangementNode(kind="group", group_id="art", align="center"))
+    for b in bot_ids:
+        kids.append(ArrangementNode(kind="group", group_id=b, align="center"))
+    out.append(("framed_inner_card", "framed_inner_card", ArrangementNode(kind="stack", children=kids, align="center", gap_pct=0.024)))
+
+    # 10. Sample-inspired: Bottom bleed fade (Swagatham)
+    if "art" in gmap or sp_ids:
+        kids = []
+        if "identity" in gmap:
+            kids.append(ArrangementNode(kind="group", group_id="identity", align="center"))
+        for b in bot_ids:
+            kids.append(ArrangementNode(kind="group", group_id=b, align="center"))
+        for m in mid_ids:
+            kids.append(ArrangementNode(kind="group", group_id=m, align="center"))
+        bleed_target = _sp_node("center") if sp_ids else ArrangementNode(kind="group", group_id="art", align="center")
+        kids.append(ArrangementNode(kind="bleed", children=[bleed_target], bleed_edge="bottom", align="center"))
+        out.append(("bottom_bleed_fade", "bottom_bleed_fade", ArrangementNode(kind="stack", children=kids, align="center")))
+
     return out
 
 
@@ -556,14 +648,16 @@ def solve(
     def _try_solve(node: ArrangementNode, box: Box, size_mode: str, gap_scale: float, shrink_hero: bool) -> tuple[list[Zone], str | None]:
         if node.kind == "group":
             g = groups[node.group_id]
-            m = measure_group(g, box.w, canvas, mode=size_mode)
-            if box.w < m.min_w - 4.0:
-                return [], f"{g.id} width {box.w:.0f}pt < min_w {m.min_w:.0f}pt"
-            need_h = m.min_h if (shrink_hero and g.kind in ("art", "speaker_card")) else m.pref_h
+            eff_w = min(box.w, round(canvas.width * 0.60, 1)) if g.kind == "about" else box.w
+            eff_x = box.x + (box.w - eff_w) * 0.5 if (g.kind == "about" and node.align == "center" and eff_w < box.w) else box.x
+            m = measure_group(g, eff_w, canvas, mode=size_mode)
+            if eff_w < m.min_w - 4.0:
+                return [], f"{g.id} width {eff_w:.0f}pt < min_w {m.min_w:.0f}pt"
+            need_h = m.min_h if (size_mode == "min" or (shrink_hero and g.kind in ("art", "speaker_card"))) else m.pref_h
             if need_h > box.h + 2.0:
                 return [], f"{g.id} needs {need_h:.0f}pt > available {box.h:.0f}pt"
             h_final = min(box.h, m.max_h if not shrink_hero else m.min_h)
-            rect = Box(x=round(box.x, 1), y=round(box.y, 1), w=round(box.w, 1), h=round(h_final, 1))
+            rect = Box(x=round(eff_x, 1), y=round(box.y, 1), w=round(eff_w, 1), h=round(h_final, 1))
             subs = _speaker_subrects(g, rect, canvas) if g.kind == "speaker_card" else {}
             return [Zone(
                 id=f"zone_{g.id}", group_id=g.id, kind=g.kind, rect=rect,
@@ -595,16 +689,18 @@ def solve(
 
         if node.kind == "stack":
             kids = node.children
-            base_gap = min(max_gap_cap, canvas.height * node.gap_pct * gap_scale)
+            base_gap = min(max_gap_cap, max((34.0 if gap_scale < 1.0 else 54.0) * (canvas.height / 1920.0), canvas.height * node.gap_pct * gap_scale))
             # Measure min and pref heights of each child
             child_bounds: list[tuple[float, float, float, str]] = []  # (min_h, pref_h, max_h, kind)
             for ch in kids:
                 if ch.kind == "group":
                     g = groups[ch.group_id]
-                    m = measure_group(g, box.w, canvas, mode=size_mode)
-                    if box.w < m.min_w - 4.0:
-                        return [], f"{g.id} width {box.w:.0f}pt < min_w {m.min_w:.0f}pt"
-                    child_bounds.append((m.min_h, m.min_h if (shrink_hero and g.kind in ("art", "speaker_card")) else m.pref_h, m.max_h, g.kind))
+                    eff_w = min(box.w, round(canvas.width * 0.60, 1)) if g.kind == "about" else box.w
+                    m = measure_group(g, eff_w, canvas, mode=size_mode)
+                    if eff_w < m.min_w - 4.0:
+                        return [], f"{g.id} width {eff_w:.0f}pt < min_w {m.min_w:.0f}pt"
+                    need_ch = m.min_h if (size_mode == "min" or (shrink_hero and g.kind in ("art", "speaker_card"))) else m.pref_h
+                    child_bounds.append((m.min_h, need_ch, m.max_h, g.kind))
                 elif ch.kind == "row":
                     gutter = 24.0 * (canvas.width / 1080.0)
                     tot_w = box.w - gutter * max(0, len(ch.children) - 1)
@@ -639,12 +735,16 @@ def solve(
             # Allocate minimums first, then slack: hero/art/speaker > title/identity > gaps (cap 8%)
             alloc = [b[0] for b in child_bounds]
             slack = box.h - min_total
-            # Pass 1: hero/art/speaker up to pref_h (or max_h)
+            # Pass 1: hero/art/speaker up to pref_h (or max_h / subject_box bottom when art is at top)
+            subj_obs = obstacles.get("subject")
             for idx_c, (mn, pf, mx, knd) in enumerate(child_bounds):
                 if slack <= 0:
                     break
                 if knd in ("art", "speaker_card"):
-                    add = min(slack, max(0.0, (mn if shrink_hero else mx) - alloc[idx_c]))
+                    target_h = mn if shrink_hero else mx
+                    if knd == "art" and idx_c == 0 and subj_obs is not None and not shrink_hero:
+                        target_h = max(target_h, min(canvas.height * 0.45, subj_obs.bottom - box.y))
+                    add = min(slack, max(0.0, target_h - alloc[idx_c]))
                     alloc[idx_c] += add
                     slack -= add
             # Pass 2: identity & other blocks up to pref_h
@@ -743,17 +843,33 @@ def _score_solution(res: SolveResult, canvas: CanvasSpec, recent_families: list[
         ok_order = False
     s_order = 1.0 if ok_order else 0.2
 
-    # Fallback penalty & recent layout penalty
+    # Fallback penalty, recent layout penalty, & subject_box overlap penalty
     fb_pen = 0.10 * len(res.fallback_steps)
     rec_pen = 0.15 if (recent_families and res.family in recent_families) else 0.0
+    subj_pen = 0.0
+    subj_box = res.obstacles.get("subject")
+    if subj_box is not None:
+        subj_area = max(1.0, subj_box.w * subj_box.h)
+        ov_area = 0.0
+        for z in res.zones:
+            if z.kind == "art":
+                continue
+            ix0 = max(z.rect.x, subj_box.x)
+            iy0 = max(z.rect.y, subj_box.y)
+            ix1 = min(z.rect.right, subj_box.right)
+            iy1 = min(z.rect.bottom, subj_box.bottom)
+            if ix1 > ix0 and iy1 > iy0:
+                ov_area += (ix1 - ix0) * (iy1 - iy0)
+        subj_pen = min(1.20, 2.5 * ov_area / subj_area)
 
-    total = round(max(0.0, 0.22 * s_hero + 0.18 * s_balance + 0.20 * s_axes + 0.20 * s_band + 0.20 * s_order - fb_pen - rec_pen), 3)
+    total = round(max(0.0, 0.22 * s_hero + 0.18 * s_balance + 0.20 * s_axes + 0.20 * s_band + 0.20 * s_order - fb_pen - rec_pen - subj_pen), 3)
     bd = {
         "hero_share": round(hero_share, 3),
         "s_balance": round(s_balance, 2),
         "s_axes": round(s_axes, 2),
         "max_band_pct": round(band_frac * 100, 1),
         "fallback_penalty": round(fb_pen, 2),
+        "subject_penalty": round(subj_pen, 2),
     }
     return total, bd
 
@@ -765,12 +881,13 @@ def search_arrangements(
     *,
     has_art: bool = True,
     recent_families: list[str] | None = None,
+    subject_box: dict[str, Any] | list[float] | None = None,
 ) -> tuple[list[SolveResult], list[SolveResult]]:
     """Enumerate arrangement variants, solve each, return (ranked_feasible, infeasible)."""
     ci = build_inventory(brief, canvas, inventory, has_art=has_art)
     groups = build_groups(brief, ci)
     gmap = {g.id: g for g in groups}
-    obstacles = _obstacles_for(canvas, ci)
+    obstacles = _obstacles_for(canvas, ci, subject_box=subject_box)
     variants = _build_arrangements(groups, ci)
 
     feasible: list[SolveResult] = []

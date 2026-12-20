@@ -29,7 +29,7 @@ from poster_agent.assets.person import (
     process_speaker_photo,
     refine_group_cutout,
 )
-from poster_agent.assets.prompts import CalmLayout
+from poster_agent.assets.prompts import CalmLayout, resolve_handmade_preset
 from poster_agent.content_roles import (
     build_action_bar_steps,
     build_byline_steps,
@@ -142,14 +142,14 @@ HARD RULES
 - Do not use these words as a feeling or idea: modern, vibrant, dynamic, sleek, professional, clean, elegant, innovative, cutting-edge.
 - Every idea must be a picture someone could draw from one sentence. "Abstract shapes" or "a gradient" is not an idea.
 - Art prompts describe objects, scenery, light, people/figures, and atmosphere only (35-60 words total across description/subject/composition). Never mention text, letters, numbers, logos, brands, or quotes inside art prompts.
-- `art_medium` defaults: use `flat_vector` illustration by default for abstract or institutional concepts; use `duotone_photo` ONLY for real physical places/events; use `geometric_vectorcraft` ONLY when the concept is genuinely geometric (and include depth cues: perspective, light gradient, or a threshold/step).
-- Poster art style rule (for `flat_vector`, `geometric_vectorcraft`, `duotone_photo`, `paper_cut`): compose ONE bold subject with a strong silhouette, high contrast, at most 4 colours taken from the brand palette (navy, mint, blue) plus one warm accent, and large calm negative space; include `"not photorealistic, no soft low-contrast lighting"` in `style`/`lighting`.
+- `art_medium` defaults: use `handmade_illustration` by default (matched to the handmade editorial sample styles: `warm_monoline_craft`, `clean_editorial_card`, `modern_campus_summit`, or `dark_scrim_feature`); use `photo` or `duotone_photo` ONLY when realistic photography is specifically called for. Do NOT choose `geometric_vectorcraft` for main artwork — reserve VectorCraft for design elements (borders, subtle dividers, icon badges, CTA pills), text, logos, and export.
+- Poster art style rule (for `handmade_illustration`, `flat_vector`, `duotone_photo`, `paper_cut`): compose ONE bold subject with clean monoline ink or flat 3-4 tone editorial shading, subtle halftone dot-grid corner texture, high contrast, at most 4 colours taken from the brand palette plus one accent, and large calm softly-tinted negative space (never stark blank white); include `"not photorealistic, no soft low-contrast lighting"` in `style`/`lighting`.
 - `focal_value_contrast`: every focal subject MUST differ clearly in lightness/value from adjacent shapes (for example, a lighter/warmer puppy against a dark navy hand, never two dark silhouettes merged together).
 - Composition variety (`art_layout`): choose the layout BEFORE the art from this fixed list and justify why it fits the concept: `left_right_split | top_bottom_band | centred_hero | full_bleed_text_overlay | cropped_bleed | framed | diagonal | type_as_hero` (for example, a portal/doorway suits `centred_hero` with text above and below, while a tall vertical object suits `left_right_split`).
-- Full `background_art` vs `hero_cutout`: generate ONE clean full-canvas `background_art` scene matching `art_layout` (placing the focal flat-vector subject with generous calm negative space for text — e.g. right third for `left_right_split`, middle band for `centred_hero`, upper half for `top_bottom_band`). Keep `hero_cutout: null` unless you specifically need one small isolated dark/solid object overlaid separately. Set `background_art: null` only if `art_medium == "geometric_vectorcraft"` or a supplied `bg__*` already exists.
+- Full `background_art` vs `hero_cutout`: generate ONE clean full-canvas `background_art` scene matching `art_layout` (placing the focal handmade illustration with generous calm softly-tinted negative space for text — e.g. right third for `left_right_split`, middle band for `centred_hero`, bottom band fading upward for `top_bottom_band`). Keep `hero_cutout: null` unless you specifically need one small isolated dark/solid object overlaid separately. Set `background_art: null` ONLY if no-image mode is explicitly requested or a supplied `bg__*` already exists.
 - Respect brand.forbidden_grounds and choose colours that guarantee strong contrast against the actual artwork behind each text area. NEVER use light mint (`#85cebd`) or pastel colours for text or rules on light/cream/sandstone grounds — on warm or light grounds, use deep high-contrast inks (espresso, charcoal, deep navy) and rich saturated accents (terracotta, burnt umber, forest, burgundy). Reserve dark grounds for genuinely nocturnal events.
 - Supplied speaker/guest photos (`asset_inventory`): if speaker/guest photos exist, account for ALL of them (e.g., 1 portrait vs 2+ portraits) in your space budget. Set `hero_choice: "both"` (or `"photo"`) and `hero_cutout: null` (do NOT generate a competing cutout object). Generate a calm, subtle, low-detail `background_art` (soft atmospheric gradient, light architectural wash, or subtle thematic backdrop with `>= 65%` calm negative space and NO heavy focal object competing with the speaker portraits or text). Populate `people[]` for each speaker photo with `{asset, selection: {method: "ordinal|description|whole", value}, name_field, role_field, treatment: "cutout_bleed|circle|rounded_rect|framed", why, crop: "head_shoulders|half_body", photo_story}` AND mirror `photo_prep[]` (`cutout: true` for `cutout_bleed`). Ensure speaker-specific details (speaker name, role, talk title/quote) are explicitly linked to the portrait beside or directly below it.
-- Whole-poster space budget: before picking an idea or writing `background_art`, check `space_budget` (`n_speakers`, `n_fields`, `total_text_chars`). Let the layout & content budget decide whether to include a focal illustration (or a small one if space allows), or a **light-themed background** when speakers + text take most of the canvas. NEVER leave the background as a plain blank white/cream sheet: when space is tight, design a **light-themed atmospheric backdrop** (soft diagonal light gradient wash, subtle pale geometric planes, light thematic texture, or clean border accents in pale brand tints) that stays low-contrast and readable behind dark ink. Always keep the top-left institution logo zone (`top 14%, left 45%`) clean and uninterrupted so background styling never overlaps the logo.
+- Whole-poster space budget: before picking an idea or writing `background_art`, check `space_budget` (`n_speakers`, `n_fields`, `total_text_chars`). Let the layout & content budget decide whether to include a focal illustration (confined strictly to one clean band or column — e.g., upper 35% or lower 35% — leaving `>= 55%` calm space for text), or a **light-themed background** when speakers + text take most of the canvas. NEVER leave the background as a plain blank white/cream sheet: when space is tight, design a **light-themed atmospheric backdrop** (soft diagonal light gradient wash, subtle pale geometric planes, light thematic texture, or clean border accents in pale brand tints) that stays low-contrast and readable behind dark ink. Always keep the top-left institution logo zone (`top 14%, left 45%`) clean and uninterrupted so background styling never overlaps the logo.
 
 WORK IN THIS ORDER. Each step is its own JSON field, in this order. Do not skip a step or fill it with one word:
 1 evidence: 3 to 6 exact phrases copied from the brief that tell you what this event is, each with what it suggests (time of day, venue, organizer and theme lines all count).
@@ -159,7 +159,7 @@ WORK IN THIS ORDER. Each step is its own JSON field, in this order. Do not skip 
 5 ideas: three ideas of different kinds (a real object or scene; a metaphor; a type or graphic idea). For each: the picture in one sentence, why it expresses the meaning, and the cliche it could be mistaken for.
 6 choice: pick one and say why the other two lost. Test it: readable in 2 seconds from the picture alone (NO cryptic or essay-needed metaphors whose meaning requires reading your explanation — a viewer scrolling for 2 seconds must immediately grasp what the visual symbol stands for without a caption), an image model can render it cleanly without strange artifacts, it leaves calm space for text, it fits the feelings, and its macro_structure + ground_tone differ from recent_fingerprints where that does not hurt the meaning.
 7 design: dominant_element; eye_path (first, second, third); info_priority (brief fields in 3 tiers); colours (ground #hex, text #hex, one accent #hex, tone light|dark|mid, with a reason); type_voice from fonts_available; design_elements (at most decoration_budget, each with a one-line job; if it has no job, remove it).
-8 art: `art_layout` (`left_right_split | top_bottom_band | centred_hero | full_bleed_text_overlay | cropped_bleed | framed | diagonal | type_as_hero`, with a `reason`), `art_medium` (`flat_vector | geometric_vectorcraft | duotone_photo | paper_cut | photo`, with a `reason`), `background_art` prompt (full-canvas illustration/scene with calm space matching `art_layout`, or `null` if `art_medium == "geometric_vectorcraft"` or supplied `bg__*`), and `hero_cutout: null` (optional isolated object only when needed).
+8 art: `art_layout` (`left_right_split | top_bottom_band | centred_hero | full_bleed_text_overlay | cropped_bleed | framed | diagonal | type_as_hero`, with a `reason`), `art_medium` (`handmade_illustration | flat_vector | duotone_photo | photo | paper_cut | geometric_vectorcraft`, with a `reason`), `background_art` prompt (full-canvas illustration/scene with calm space matching `art_layout`, or `null` only for no-image mode or supplied `bg__*`), and `hero_cutout: null` (optional isolated object only when needed).
 9 self_check: yes/no for: quoted real brief phrases; no invented facts; idea is drawable; cliche rejected or justified; every design element has a job; no banned words. If any is "no", fix it before answering.
 
 Return ONE JSON object:
@@ -184,7 +184,7 @@ Return ONE JSON object:
   "art": {
     "hero_choice": "photo|art|both",
     "art_layout": {"kind": "left_right_split|top_bottom_band|centred_hero|full_bleed_text_overlay|cropped_bleed|framed|diagonal|type_as_hero", "reason": str},
-    "art_medium": {"kind": "flat_vector|geometric_vectorcraft|duotone_photo|paper_cut|photo", "reason": str},
+    "art_medium": {"kind": "handmade_illustration|flat_vector|duotone_photo|photo|paper_cut|geometric_vectorcraft", "reason": str},
     "background_art": null or {"description": str, "subject": str, "composition": str, "devices": str, "color_roles": str, "style": str, "lighting": str, "medium": str, "tone": "dark|light", "palette": ["#hex", ...]},
     "hero_cutout": null or {"id": str, "subject": str, "aspect": "1:1|4:5|3:4|16:9|9:16"}
   },
@@ -365,12 +365,12 @@ Then make the smallest edits that fix it. Edit existing objects; never rebuild.
 HARD GUARDRAILS
 1. VERBATIM COPY: Every printed word MUST come from BRIEF (exact words; you may change letter case). Never invent taglines, venue/college names not in BRIEF, dates, prices, or extra copy. Every field in BRIEF MUST appear on the poster. Short structural labels (`DATE`, `TIME`, `VENUE`, `HIGHLIGHTS`, `CHIEF GUEST`, `SCAN TO REGISTER`) are allowed.
 2. INSTITUTION LOGO: Place unaltered inside `safe_box` with >= `clear_space_pt` margin from edges and other text/graphics. Follow `max_width_pct` and `max_height_pct`.
-3. LEGIBILITY & NO OVERLAP: All text inside `safe_box`, WCAG contrast >= 3.0 display (>= 24pt), >= 4.5 body. Keep `background_art` subject (`subject_center_pt`) unobstructed and place text in `calm_rectangles` or over soft scrims/cards. Never overlap text boxes (except an intentional ghosted/stroked watermark at `opacity <= 0.30`), QR codes, or cutouts.
+3. LEGIBILITY & NO OVERLAP: All text inside `safe_box`, WCAG contrast >= 3.0 display (>= 24pt), >= 4.5 body. Keep `background_art` subject (`subject_center_pt`) unobstructed and place text in `calm_rectangles` or over soft scrims/cards. Never overlap text boxes (except an intentional ghosted/stroked watermark at `opacity <= 0.30`), QR codes, or cutouts. Never duplicate a short phrase across two separate text objects (e.g., avoid putting `AGILE` in one object if another phrase contains it standalone, or combine/keep distinct).
 4. EDIT EXISTING OBJECTS — NEVER DUPLICATE: Modify via `text.setStyle`, `object.move`, `paint.setFill`, `effect.apply`, or `edit.clear` (`{"ids": [id]}`). Use raw characters (`&`, never `&amp;`).
 5. HARNESS CONTROLS STOPPING: The harness runs `check_and_preview()` automatically after mutating turns, stops when checks pass, and restores the best snapshot at max_turns (18). Focus on clean typography and minimal edits.
 
 VECTORCRAFT CHEATSHEET (document is ALREADY open at canvas width x height in pt; y=0 is top)
-- `vc_batch` chains non-text steps (`draw_shape`, `draw_path`, `apply_effect`, `effect.apply`, `file.place`, `text.setStyle`, `paint.setFill`, `paint.setStroke`, `object.setProps`, `edit.clear`, `object.arrange.bringToFront`, `object.arrange.sendToBack`). Use `$N.id` or `$N.ids.0` (ONLY for `file.place`). Never put `text.create` inside `vc_batch` — use `place_in_zone` (or the macro tools `build_title_two_tone`, `build_eyebrow`, `build_speaker_card`, `build_date_strip`, `build_list_with_markers`, `build_action_bar`, `build_fact_strip`, `build_byline`, `stack_text`) for ALL text! Never re-place a second `bg_art` later unless you call `object.arrange.sendToBack` immediately.
+- `vc_batch` chains non-text steps (`draw_shape`, `draw_path`, `apply_effect`, `effect.apply`, `file.place`, `text.setStyle`, `paint.setFill`, `paint.setStroke`, `object.setProps`, `edit.clear`, `object.arrange.bringToFront`, `object.arrange.sendToBack`). Use `$N.id` or `$N.ids.0` (ONLY for `file.place`). `opacity` on `draw_shape`/`draw_path`/`object.setProps` is `0–100` (percentage, e.g. `45` = 45%, NOT `0.45`). Never put `text.create` inside `vc_batch` — use `place_in_zone` for ALL text! Pass ALL verbatim items for a zone in a single `place_in_zone` call (re-calling replaces that zone): include `organizer` + `event_title` + `tagline` together in `zone_identity`, `name` + `role` together in `zone_speaker_*`, and `date` + `time` + `venue` together in `zone_facts`. Do NOT draw extra bullet dots for `zone_list` (`place_in_zone` adds them automatically). Name any backdrop/gradient panel `panel_*`, `card_*`, or `scrim_*` so z-ordering always keeps it behind text. Never re-place a second `bg_art` later unless you call `object.arrange.sendToBack` immediately.
 - Place Image / Logo / SVG (`file.place` requires `"rect": [x, y, w, h]` — NEVER pass `x`/`y`/`width`/`height`/`name` directly inside `file.place`!):
   `{"id": "file.place", "params": {"path": "<abs path>", "rect": [x, y, w, h]}}` followed by `{"id": "object.setProps", "params": {"ids": ["$0.ids.0"], "name": "logo"}}` (for background art, use `"rect": [0, 0, 1080, 1920]`, `"name": "bg_art"`).
 - Localized Scrim (ONLY use in a zone where `scrim: true` or contrast fails — NEVER cover `hero_focus`):
@@ -1106,6 +1106,26 @@ async def make_poster_freehand_v2_async(
                 )
 
         gen = AssetGenerator(comfy, run_dir / "assets") if comfy is not None else None
+        has_sp_photos = any(it.kind in (AssetKind.headshot, AssetKind.photo) for it in inventory.values())
+        recent_fams = [str(fp.get("macro_structure")) for fp in recent_fps if isinstance(fp, dict) and fp.get("macro_structure")]
+
+        # Pre-solve zones BEFORE generating background art so art_prompt knows the exact art zone
+        pre_art_zone_hint = ""
+        if reuse_art is None and gen is not None and concept.background_art is not None and not supplied_bgs:
+            pre_feas, _ = search_arrangements(
+                brief, canvas, inventory,
+                has_art=(not has_sp_photos),
+                recent_families=recent_fams,
+            )
+            if pre_feas:
+                art_zs = [z for z in pre_feas[0].zones if z.kind == "art"]
+                if art_zs:
+                    az = art_zs[0].rect
+                    pre_art_zone_hint = (
+                        f"Place the main illustration strictly inside x={round(az.x/canvas.width*100)}%..{round(az.right/canvas.width*100)}%, "
+                        f"y={round(az.y/canvas.height*100)}%..{round(az.bottom/canvas.height*100)}% and keep all other regions calm, light, and uncluttered for text."
+                    )
+
         bg_path: Path | None = None
         bg_art_map: dict[str, Any] | None = None
         if reuse_art is not None and Path(reuse_art).exists():
@@ -1114,9 +1134,17 @@ async def make_poster_freehand_v2_async(
             notes.append(f"reusing cached background art -> {bg_path}")
         elif gen is not None and concept.background_art is not None:
             a = concept.background_art
-            art = ArtDirection(description=a.description, subject=a.subject, composition=a.composition,
-                               devices=a.devices, color_roles=a.color_roles, style=a.style, lighting=a.lighting,
-                               medium=a.medium, tone=a.tone, palette=[resolve_color(brand, c) for c in a.palette])
+            raw_med = (a.medium or "handmade_illustration").strip().lower().replace("-", "_")
+            eff_med = "handmade_illustration" if raw_med == "geometric_vectorcraft" else (a.medium or "handmade_illustration")
+            preset = resolve_handmade_preset(concept.genre)
+            eff_style = a.style
+            if eff_med.lower().replace("-", "_") in ("handmade_illustration", "handmade", "flat_vector"):
+                if preset["prompt_cue"] not in eff_style:
+                    eff_style = f"{eff_style}; {preset['prompt_cue']}".strip("; ")
+            eff_comp = f"{a.composition}. {pre_art_zone_hint}".strip(". ") if pre_art_zone_hint else a.composition
+            art = ArtDirection(description=a.description, subject=a.subject, composition=eff_comp,
+                               devices=a.devices, color_roles=a.color_roles, style=eff_style, lighting=a.lighting,
+                               medium=eff_med, tone=a.tone, palette=[resolve_color(brand, c) for c in a.palette])
             calm = CalmLayout("", [], all_calm=True)
             try:
                 ref, info = gen.background("background", art, canvas, calm)
@@ -1172,6 +1200,7 @@ async def make_poster_freehand_v2_async(
                 brief, canvas, inventory,
                 has_art=(bg_path is not None and not has_sp_photos),
                 recent_families=recent_fams,
+                subject_box=(bg_art_map or {}).get("subject_box"),
             )
             if feasible_sols:
                 top_sol = feasible_sols[0]
@@ -1179,6 +1208,7 @@ async def make_poster_freehand_v2_async(
                 zones_dict: dict[str, Any] = {}
                 for z in top_sol.zones:
                     z_entry: dict[str, Any] = {
+                        "canonical_id": z.id,
                         "x": round(z.rect.x / canvas.width * 100.0, 2),
                         "y": round(z.rect.y / canvas.height * 100.0, 2),
                         "w": round(z.rect.w / canvas.width * 100.0, 2),
@@ -1221,8 +1251,11 @@ async def make_poster_freehand_v2_async(
                     "solver_score": top_sol.score,
                     "solver_time_ms": top_sol.solve_ms,
                     "fallback_steps": top_sol.fallback_steps,
+                    "allow_subject_overlap": bool(has_sp_photos),
                 }
                 notes.append(f"zone_solver: {top_sol.name} (score={top_sol.score:.3f}, {top_sol.solve_ms:.1f}ms, {len(top_sol.zones)} zones)")
+                if has_sp_photos and isinstance(layout_plan, dict):
+                    layout_plan["allow_subject_overlap"] = True
                 pre_measured = _premeasure_for_layout(brief, canvas, layout_plan, concept_dict, fonts_available)
             else:
                 notes.append(f"zone_solver infeasible ({[r.infeasible_reason for r in infeasible_sols[:2]]}); falling back to LLM LAYOUT_PLAN")
@@ -1266,6 +1299,8 @@ async def make_poster_freehand_v2_async(
                 if validated_lp is None:
                     validated_lp = _fallback_layout_plan(canvas)
                 layout_plan = validated_lp
+                if has_sp_photos and isinstance(layout_plan, dict):
+                    layout_plan["allow_subject_overlap"] = True
                 pre_measured = _premeasure_for_layout(brief, canvas, layout_plan, concept_dict, fonts_available)
         (run_dir / "plan.json").write_text(json.dumps({"concept": concept_dict, "layout_plan": layout_plan, "pre_measured": pre_measured}, indent=1, ensure_ascii=False), encoding="utf-8")
         phase_times["phase2_5_layout_plan_s"] = round(time.monotonic() - t_lp, 3)
@@ -1294,7 +1329,7 @@ async def make_poster_freehand_v2_async(
                 bim_rgb = bim.convert("RGB").resize((round(canvas.width), round(canvas.height)))
                 crop = np.array(bim_rgb.crop((round(logo_x), round(logo_y), round(logo_x + logo_w), round(logo_y + logo_h))))
                 zone_lum = float(np.median(pixels.lum_array(crop)))
-                use_keyed_logo = zone_lum < 0.55
+                use_keyed_logo = use_keyed_logo or (zone_lum < 0.55)
 
         bg_ids: list[int] = []
         front_pad_ids: list[int] = []
@@ -1333,6 +1368,81 @@ async def make_poster_freehand_v2_async(
             init_steps.append({"id": "file.place", "params": {"path": str(logo_file), "rect": [logo_x, logo_y, logo_w, logo_h]}})
             init_steps.append({"id": "object.setProps", "params": {"ids": [f"${idx_logo}.ids.0"], "name": "logo"}})
 
+            # Styled handmade VectorCraft backdrop elements (inspired by Expert Talk, Agile Leadership, Soil Day)
+            if concept.ground_tone != "dark":
+                frame_col = resolve_color(brand, (concept.palette_hexes[2] if len(concept.palette_hexes) > 2 else brand.palette.get("accent", "#0f4c81")))
+                # Softly tinted inner card / split backdrop so background is never plain flat paper
+                init_steps.append({
+                    "id": "draw_shape",
+                    "params": {
+                        "shape": "rectangle", "x": 36.0, "y": round(logo_y + logo_h + 14.0, 1),
+                        "width": round(canvas.width - 72.0, 1), "height": round(canvas.height - (logo_y + logo_h + 50.0), 1),
+                        "radius": 18, "fill": frame_col, "stroke": "none",
+                        "opacity": 5, "name": "bg_panel_tint",
+                    },
+                })
+                # Subtle outer hairline border frame
+                init_steps.append({
+                    "id": "draw_shape",
+                    "params": {
+                        "shape": "rectangle", "x": 22.0, "y": 22.0,
+                        "width": round(canvas.width - 44.0, 1), "height": round(canvas.height - 44.0, 1),
+                        "radius": 8, "fill": "none", "stroke": frame_col, "strokeWidth": 2.5,
+                        "opacity": 45, "name": "bg_art_frame",
+                    },
+                })
+                # Subtle 3x3 halftone dot-grid corner accent in top-right (clear of logo & QR)
+                for dr in range(3):
+                    for dc in range(3):
+                        init_steps.append({
+                            "id": "draw_shape",
+                            "params": {
+                                "shape": "ellipse",
+                                "x": round(canvas.width - 110.0 + dc * 18.0, 1),
+                                "y": round(46.0 + dr * 18.0, 1),
+                                "width": 7.0, "height": 7.0,
+                                "fill": frame_col, "stroke": "none", "opacity": 22,
+                                "name": f"bg_corner_dot_{dr}_{dc}",
+                            },
+                        })
+                # If a localized subject_box (not full-bleed canvas) overlaps body text zones, add a soft cream card behind them
+                sbox_raw = (bg_art_map or {}).get("subject_box")
+                canvas_area = float(canvas.width * canvas.height)
+                if (
+                    bg_path is not None
+                    and not has_sp_photos
+                    and isinstance(sbox_raw, (list, tuple))
+                    and len(sbox_raw) == 4
+                    and (float(sbox_raw[2]) * float(sbox_raw[3])) < 0.85 * canvas_area
+                ):
+                    sb_x, sb_y, sb_w, sb_h = [float(v) for v in sbox_raw]
+                    ov_rects: list[tuple[float, float, float, float]] = []
+                    for zk, zv in (layout_plan.get("zones") or {}).items():
+                        if zk not in ("zone_about", "zone_list", "zone_facts", "zone_action") or not isinstance(zv, dict):
+                            continue
+                        zx0 = float(zv.get("x", 0)) / 100.0 * canvas.width
+                        zy0 = float(zv.get("y", 0)) / 100.0 * canvas.height
+                        zw0 = float(zv.get("w", 0)) / 100.0 * canvas.width
+                        zh0 = float(zv.get("h", 0)) / 100.0 * canvas.height
+                        ix = max(0.0, min(zx0 + zw0, sb_x + sb_w) - max(zx0, sb_x))
+                        iy = max(0.0, min(zy0 + zh0, sb_y + sb_h) - max(zy0, sb_y))
+                        if ix * iy > 0.12 * max(1.0, zw0 * zh0):
+                            ov_rects.append((zx0, zy0, zx0 + zw0, zy0 + zh0))
+                    if ov_rects:
+                        bx0 = max(safe.x - 16.0, min(r[0] for r in ov_rects) - 18.0)
+                        by0 = max(safe.y, min(r[1] for r in ov_rects) - 16.0)
+                        bx1 = min(safe.right + 16.0, max(r[2] for r in ov_rects) + 18.0)
+                        by1 = min(safe.bottom, max(r[3] for r in ov_rects) + 18.0)
+                        init_steps.append({
+                            "id": "draw_shape",
+                            "params": {
+                                "shape": "rectangle", "x": round(bx0, 1), "y": round(by0, 1),
+                                "width": round(bx1 - bx0, 1), "height": round(by1 - by0, 1),
+                                "radius": 18, "fill": "#fdfaf4", "stroke": frame_col, "strokeWidth": 1.5,
+                                "opacity": 90, "name": "card_text_backdrop",
+                            },
+                        })
+
             for qi, qr in enumerate(qr_assets):
                 qr_sz = 140.0
                 qx = round(safe.right - qr_sz - qi * (qr_sz + 16.0), 1)
@@ -1347,18 +1457,50 @@ async def make_poster_freehand_v2_async(
             for n in _flatten_nodes(pre_info):
                 nid = n.get("id")
                 nlow = str(n.get("name") or "").lower()
-                if nid is not None and nlow.startswith(("bg_art", "header_logo_strip", "logo", "qr_")):
+                if nid is not None and nlow.startswith(("bg_art", "bg_panel", "bg_corner", "card_text_backdrop", "header_logo_strip", "logo", "qr_")):
                     locked_ids.add(int(nid))
-                    if nlow.startswith("bg_art"):
+                    if nlow == "bg_art":
+                        bg_ids.insert(0, int(nid))
+                    elif nlow.startswith(("bg_art", "bg_panel", "bg_corner", "card_text_backdrop")):
                         bg_ids.append(int(nid))
                     elif nlow.startswith("qr_pad_"):
                         front_pad_ids.append(int(nid))
                     elif nlow.startswith(("logo", "qr_")):
                         front_logo_qr_ids.append(int(nid))
 
+            def _batch_created_id(bres: dict[str, Any]) -> int | None:
+                created = bres.get("created") or []
+                if created and created[0] is not None:
+                    return int(created[0])
+                r0 = (bres.get("results") or [{}])[0]
+                if isinstance(r0, dict):
+                    if r0.get("id") is not None:
+                        return int(r0["id"])
+                    ids = r0.get("ids") or []
+                    if ids and ids[0] is not None:
+                        return int(ids[0])
+                return None
+
             async def _enforce_z_order() -> None:
+                # Push any dynamic backdrop/panel/scrim/card shapes behind text first
+                try:
+                    cur_info = await vc.inspect()
+                    dyn_bg_ids: list[int] = []
+                    for n in _flatten_nodes(cur_info):
+                        nid = n.get("id")
+                        if nid is None or int(nid) in bg_ids:
+                            continue
+                        nlow = str(n.get("name") or "").lower()
+                        if n.get("kind") != "Type" and nlow.startswith(("panel_", "card_", "scrim_", "fade_", "bg_panel", "bg_card", "bg_scrim", "band_")):
+                            dyn_bg_ids.append(int(nid))
+                    if dyn_bg_ids:
+                        await vc.command("object.arrange.sendToBack", ids=dyn_bg_ids)
+                except VectorCraftError:
+                    pass
+                if len(bg_ids) > 1:
+                    await vc.command("object.arrange.sendToBack", ids=bg_ids[1:])
                 if bg_ids:
-                    await vc.command("object.arrange.sendToBack", ids=bg_ids)
+                    await vc.command("object.arrange.sendToBack", ids=bg_ids[:1])
                 if front_pad_ids:
                     await vc.command("object.arrange.bringToFront", ids=front_pad_ids)
                 if front_logo_qr_ids:
@@ -1367,7 +1509,14 @@ async def make_poster_freehand_v2_async(
             # ---- 3.7 Slim DESIGNER loop --------------------------------------------------------
             macro_ids: dict[str, list[int]] = {}
             zone_cursors: dict[str, float] = {}
+            zone_placed_ids: dict[str, list[int]] = {}
             safe_b = canvas.safe_box
+            bg_pil_rgb: Image.Image | None = None
+            if bg_path is not None and bg_path.exists():
+                try:
+                    bg_pil_rgb = Image.open(bg_path).convert("RGB")
+                except OSError:
+                    bg_pil_rgb = None
 
             async def _run_macro(macro_key: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
                 old = macro_ids.get(macro_key) or []
@@ -1420,6 +1569,26 @@ async def make_poster_freehand_v2_async(
                         str(args["text_color_hex"]),
                     ))
                 if tool_name == "vc_command":
+                    cmd_name = str(args.get("command") or "")
+                    if cmd_name == "text.create":
+                        return ToolResult(json.dumps({
+                            "error": "Raw text.create in vc_command is disabled to prevent coordinate overlaps. Use place_in_zone instead."
+                        }))
+                    if cmd_name == "object.move" and "solver_score" in layout_plan:
+                        z_ids = {zid for zids in zone_placed_ids.values() for zid in zids}
+                        req_ids = set(int(i) for i in ((args.get("params") or {}).get("ids") or []) if str(i).isdigit())
+                        if z_ids & req_ids:
+                            return ToolResult(json.dumps({
+                                "error": "object.move on zone-placed text is disabled; zone_solver computes all text positions. Use text.setStyle for styling or re-call place_in_zone(zone=...)."
+                            }))
+                    if cmd_name == "text.setStyle" and "solver_score" in layout_plan:
+                        p_obj = args.get("params") or {}
+                        z_ids = {zid for zids in zone_placed_ids.values() for zid in zids}
+                        req_ids = set(int(i) for i in (p_obj.get("ids") or []) if str(i).isdigit())
+                        if (z_ids & req_ids) and ("size" in p_obj or "leading" in p_obj):
+                            return ToolResult(json.dumps({
+                                "error": "Changing size/leading via text.setStyle on zone-placed text is disabled to prevent overlaps; use text.setStyle only for color/tracking, or re-call place_in_zone(zone=...)."
+                            }))
                     try:
                         res = await vc.command(str(args["command"]), **(args.get("params") or {}))
                         return ToolResult(json.dumps(res, ensure_ascii=False))
@@ -1429,8 +1598,24 @@ async def make_poster_freehand_v2_async(
                     steps_in = list(args.get("steps") or [])
                     if any(isinstance(s, dict) and s.get("id") == "text.create" for s in steps_in):
                         return ToolResult(json.dumps({
-                            "error": "Raw text.create in vc_batch is disabled to prevent coordinate overlaps. Use place_in_zone (or build_title_two_tone / build_eyebrow / build_speaker_card / build_date_strip / stack_text) instead."
+                            "error": "Raw text.create in vc_batch is disabled to prevent coordinate overlaps. Use place_in_zone instead."
                         }))
+                    if "solver_score" in layout_plan:
+                        z_ids = {zid for zids in zone_placed_ids.values() for zid in zids}
+                        for s in steps_in:
+                            if isinstance(s, dict) and s.get("id") == "object.move":
+                                req_ids = set(int(i) for i in ((s.get("params") or {}).get("ids") or []) if str(i).isdigit())
+                                if z_ids & req_ids:
+                                    return ToolResult(json.dumps({
+                                        "error": "object.move on zone-placed text is disabled; zone_solver computes all text positions. Use text.setStyle for styling or re-call place_in_zone(zone=...)."
+                                    }))
+                            if isinstance(s, dict) and s.get("id") == "text.setStyle":
+                                p_obj = s.get("params") or {}
+                                req_ids = set(int(i) for i in (p_obj.get("ids") or []) if str(i).isdigit())
+                                if (z_ids & req_ids) and ("size" in p_obj or "leading" in p_obj):
+                                    return ToolResult(json.dumps({
+                                        "error": "Changing size/leading via text.setStyle on zone-placed text is disabled to prevent overlaps; use text.setStyle only for color/tracking, or re-call place_in_zone(zone=...)."
+                                    }))
                     try:
                         res = await vc.batch(steps_in, atomic=bool(args.get("atomic", True)))
                         return ToolResult(json.dumps(res, ensure_ascii=False)[:4000])
@@ -1578,6 +1763,7 @@ async def make_poster_freehand_v2_async(
                     z = zmap.get(zname)
                     if not isinstance(z, dict):
                         return ToolResult(json.dumps({"error": f"Unknown zone {zname!r}. Available: {list(zmap.keys())}"}))
+                    z_canon = str(z.get("canonical_id") or zname)
                     if isinstance(z.get("text_rect_pt"), list) and len(z["text_rect_pt"]) == 4:
                         zx, zy, zw, zh = [float(v) for v in z["text_rect_pt"]]
                     else:
@@ -1585,64 +1771,214 @@ async def make_poster_freehand_v2_async(
                         zy = max(safe_b.y, float(z.get("y", 10.0)) / 100.0 * canvas.height)
                         zw = min(safe_b.right - zx, float(z.get("w", 80.0)) / 100.0 * canvas.width)
                         zh = min(safe_b.bottom - zy, float(z.get("h", 20.0)) / 100.0 * canvas.height)
+                    raw_items = [it for it in list(args.get("items") or []) if str(it.get("text") or "").strip()]
                     cols = max(1, min(2, int(args.get("columns", 1))))
                     gutter = 28.0 if cols == 2 else 0.0
                     col_w = (zw - gutter) / cols
                     z_align = str(args.get("align") or z.get("align") or "left").lower()
                     just = "center" if z_align in ("center", "centre") else ("right" if z_align == "right" else "left")
+                    max_allowed_y = min(zy + zh + 36.0, safe_b.bottom)
+                    old_z_ids = zone_placed_ids.get(z_canon) or []
+                    if old_z_ids:
+                        for oid in old_z_ids:
+                            try:
+                                await vc.command("edit.clear", ids=[oid])
+                            except VectorCraftError:
+                                pass
+                        zone_placed_ids[z_canon] = []
+                        for ck in ([f"{z_canon}__c{c}" for c in range(cols)] if cols == 2 else [z_canon]):
+                            zone_cursors[ck] = zy
+                    saved_cursors = {
+                        ck: zone_cursors.get(ck, zy)
+                        for ck in ([f"{z_canon}__c{c}" for c in range(cols)] if cols == 2 else [z_canon])
+                    }
                     created_ids: list[int] = []
                     created_bounds: list[dict[str, Any]] = []
-                    undo_count = 0
+                    last_overflow: dict[str, Any] | None = None
                     try:
-                        for it in list(args.get("items") or []):
-                            txt = str(it.get("text") or "").strip()
-                            if not txt:
-                                continue
-                            col_idx = max(0, min(cols - 1, int(it.get("column", 0))))
-                            ckey = f"{zname}__c{col_idx}" if cols == 2 else zname
-                            cur_y = zone_cursors.get(ckey, zy)
-                            col_x = zx + col_idx * (col_w + gutter)
-                            sz = float(it.get("size") or 32.0)
-                            font = str(it.get("font") or "Barlow")
-                            style = str(it.get("style") or "Regular")
-                            color = str(it.get("color") or "#1e2842")
-                            ret = await vc.command(
-                                "text.create",
-                                x=round(col_x, 1), y=round(cur_y, 1), text=txt,
-                                font=font, style=style, size=sz, color=color, justify=just,
-                                area={"width": round(col_w, 1), "height": round(max(28.0, sz * 1.25), 1), "fit": "autoHeight"},
-                            )
-                            undo_count += 1
-                            b = ret.get("bounds") or {}
-                            nid = ret.get("id")
-                            if nid is not None:
-                                created_ids.append(int(nid))
-                            if it.get("tracking") is not None and nid is not None:
-                                await vc.command("text.setStyle", ids=[int(nid)], tracking=int(it["tracking"]))
-                                undo_count += 1
-                            bh = float(b.get("height") or (sz * 1.25))
-                            by = float(b.get("y") or cur_y)
-                            max_allowed_y = min(zy + zh + 32.0, safe_b.bottom)
-                            if by + bh > max_allowed_y:
-                                if created_ids:
-                                    await vc.command("edit.clear", ids=created_ids)
-                                return ToolResult(json.dumps({
-                                    "overflow": True,
-                                    "zone": zname,
-                                    "needed_height": round(by + bh - zy, 1),
-                                    "free_height": round(max_allowed_y - cur_y, 1),
-                                    "hint": "Reduce font size or split/shorten text to fit zone.",
-                                }))
-                            gap = float(it.get("gap_after") if it.get("gap_after") is not None else max(12.0, 0.28 * sz))
-                            zone_cursors[ckey] = round(by + bh + gap, 1)
-                            created_bounds.append(b)
-                        return ToolResult(json.dumps({
+                        used_scale = 1.0
+                        for scale in (1.0, 0.85, 0.72, 0.60):
+                            for ck, cv in saved_cursors.items():
+                                zone_cursors[ck] = cv
+                            created_ids = []
+                            created_bounds = []
+                            overflowed = False
+                            for idx_it, it in enumerate(raw_items):
+                                txt = str(it.get("text") or "").strip()
+                                col_idx = max(0, min(cols - 1, int(it.get("column", 0))))
+                                ckey = f"{z_canon}__c{col_idx}" if cols == 2 else z_canon
+                                cur_y = zone_cursors.get(ckey, zy)
+                                col_x = zx + col_idx * (col_w + gutter)
+                                base_sz = float(it.get("size") or 32.0)
+                                sz = max(22.0, round(base_sz * scale, 1))
+                                font = str(it.get("font") or "Barlow")
+                                style = str(it.get("style") or "Regular")
+                                color = str(it.get("color") or "#1e2842")
+                                accent_col = resolve_color(brand, (concept.palette_hexes[2] if len(concept.palette_hexes) > 2 else brand.palette.get("accent", "#b45309")))
+                                is_bullet = bool(it.get("bullet")) or (z_canon == "zone_list" and len(raw_items) >= 2 and z_align == "left")
+                                badge_kind = str(it.get("badge") or "").lower()
+                                if not badge_kind and z_canon == "zone_action" and idx_it == 0 and sz >= 30.0:
+                                    badge_kind = "pill"
+                                pad_x = 26.0 if badge_kind == "pill" else (16.0 if badge_kind == "bar" else 0.0)
+                                pad_y = 10.0 if badge_kind == "pill" else (7.0 if badge_kind == "bar" else 0.0)
+                                text_x = col_x + (30.0 if is_bullet else 0.0) + pad_x
+                                text_w = max(120.0, col_w - (30.0 if is_bullet else 0.0) - 2.0 * pad_x)
+                                text_color = color
+                                if badge_kind in ("bar", "pill"):
+                                    try:
+                                        acc_lum = pixels.rel_luminance(pixels.hex_rgb(accent_col))
+                                        dark_ink_lum = pixels.rel_luminance((15, 23, 42))
+                                        text_color = "#0f172a" if pixels.contrast_ratio(acc_lum, dark_ink_lum) >= pixels.contrast_ratio(acc_lum, 1.0) else "#ffffff"
+                                    except ValueError:
+                                        text_color = "#ffffff"
+                                # Auto-darken mid-tone/pastel colors (e.g. mint on cream) ONLY — never overwrite explicit white (#ffffff)
+                                if badge_kind not in ("bar", "pill") and sz < 28.0 and concept.ground_tone != "dark" and text_color.startswith("#") and len(text_color) == 7:
+                                    r_c, g_c, b_c = pixels.hex_rgb(text_color)
+                                    lum_c = (0.2126 * r_c + 0.7152 * g_c + 0.0722 * b_c) / 255.0
+                                    if 0.14 < lum_c < 0.88:
+                                        text_color = "#1e2842"
+                                ret = await vc.command(
+                                    "text.create",
+                                    x=round(text_x, 1), y=round(cur_y, 1), text=txt,
+                                    font=font, style=style, size=sz, color=text_color, justify=just,
+                                    area={"width": round(text_w, 1), "height": round(max(28.0, sz * 1.25), 1), "fit": "autoHeight"},
+                                )
+                                b = ret.get("bounds") or {}
+                                nid = ret.get("id")
+                                if nid is not None:
+                                    created_ids.append(int(nid))
+                                if it.get("tracking") is not None and nid is not None:
+                                    await vc.command("text.setStyle", ids=[int(nid)], tracking=int(it["tracking"]))
+                                bh = float(b.get("height") or (sz * 1.25))
+                                by = float(b.get("y") or cur_y)
+                                bx = float(b.get("x") or text_x)
+                                bw = float(b.get("width") or text_w)
+                                pad_v = 12.0 if badge_kind in ("bar", "pill") else 0.0
+                                if by + bh + pad_v > max_allowed_y:
+                                    for cid in created_ids:
+                                        try:
+                                            await vc.command("edit.clear", ids=[cid])
+                                        except VectorCraftError:
+                                            pass
+                                    last_overflow = {
+                                        "overflow": True,
+                                        "zone": zname,
+                                        "needed_height": round(by + bh - zy, 1),
+                                        "free_height": round(max_allowed_y - cur_y, 1),
+                                        "hint": "Reduce font size or split/shorten text to fit zone.",
+                                    }
+                                    overflowed = True
+                                    break
+                                if is_bullet:
+                                    dot_sz = max(10.0, min(16.0, round(sz * 0.42, 1)))
+                                    dot_y = round(by + max(4.0, sz * 0.34), 1)
+                                    dres = await vc.batch([{
+                                        "id": "draw_shape",
+                                        "params": {
+                                            "shape": "ellipse", "x": round(col_x + 2.0, 1), "y": dot_y,
+                                            "width": dot_sz, "height": dot_sz, "fill": accent_col, "stroke": "none",
+                                            "name": f"bullet_{z_canon}_{idx_it}",
+                                        },
+                                    }])
+                                    d_cid = _batch_created_id(dres)
+                                    if d_cid is not None:
+                                        created_ids.append(d_cid)
+                                if badge_kind not in ("bar", "pill") and bg_pil_rgb is not None and nid is not None and text_color.startswith("#") and len(text_color) == 7:
+                                    try:
+                                        t_rgb = pixels.hex_rgb(text_color)
+                                        t_lum = pixels.rel_luminance(t_rgb)
+                                        check_dark_on_dark = (concept.ground_tone != "dark" and t_lum < 0.25)
+                                        check_light_on_light = (concept.ground_tone == "dark" and t_lum > 0.70)
+                                        if check_dark_on_dark or check_light_on_light:
+                                            sx = bg_pil_rgb.width / float(canvas.width)
+                                            sy = bg_pil_rgb.height / float(canvas.height)
+                                            cx0 = max(0, int(bx * sx))
+                                            cy0 = max(0, int(by * sy))
+                                            cx1 = min(bg_pil_rgb.width, int((bx + bw) * sx + 0.999))
+                                            cy1 = min(bg_pil_rgb.height, int((by + bh) * sy + 0.999))
+                                            if cx1 > cx0 and cy1 > cy0:
+                                                patch = np.asarray(bg_pil_rgb.crop((cx0, cy0, cx1, cy1)), dtype=np.float64)
+                                                lums = pixels.lum_array(patch)
+                                                worst_lum = float(np.percentile(lums, 10)) if check_dark_on_dark else float(np.percentile(lums, 90))
+                                                req_cr = 4.5 if sz < 34.0 else 3.0
+                                                if pixels.contrast_ratio(t_lum, worst_lum) < req_cr:
+                                                    cpad_x, cpad_y = 14.0, 8.0
+                                                    c_fill = "#fdfaf4" if check_dark_on_dark else "#0b1120"
+                                                    c_x = max(safe_b.x - 10.0, round(bx - cpad_x, 1))
+                                                    c_y = max(safe_b.y, round(by - cpad_y, 1))
+                                                    c_w = min(safe_b.right + 10.0 - c_x, round(bw + 2 * cpad_x, 1))
+                                                    c_h = round(bh + 2 * cpad_y, 1)
+                                                    cres = await vc.batch([{
+                                                        "id": "draw_shape",
+                                                        "params": {
+                                                            "shape": "rectangle", "x": c_x, "y": c_y,
+                                                            "width": c_w, "height": c_h,
+                                                            "radius": 12, "fill": c_fill, "stroke": "none",
+                                                            "opacity": 82, "name": f"card_auto_{z_canon}_{idx_it}",
+                                                        },
+                                                    }])
+                                                    c_cid = _batch_created_id(cres)
+                                                    if c_cid is not None:
+                                                        created_ids.append(c_cid)
+                                                    await vc.command("object.arrange.bringToFront", ids=[int(nid)])
+                                    except (ValueError, VectorCraftError):
+                                        pass
+                                if badge_kind in ("bar", "pill") and nid is not None:
+                                    rad = round((bh + 2 * pad_y) * 0.5, 1) if badge_kind == "pill" else 4.0
+                                    px = max(safe_b.x, round(bx - pad_x, 1))
+                                    pw = min(safe_b.right - px, round(bw + 2 * pad_x, 1))
+                                    bres = await vc.batch([{
+                                        "id": "draw_shape",
+                                        "params": {
+                                            "shape": "rectangle", "x": px, "y": round(by - pad_y, 1),
+                                            "width": pw, "height": round(bh + 2 * pad_y, 1),
+                                            "radius": rad, "fill": accent_col, "stroke": "none",
+                                            "name": f"badge_{z_canon}_{idx_it}",
+                                        },
+                                    }])
+                                    b_cid = _batch_created_id(bres)
+                                    if b_cid is not None:
+                                        created_ids.append(b_cid)
+                                    await vc.command("object.arrange.bringToFront", ids=[int(nid)])
+                                if z_canon.startswith("zone_speaker_") and idx_it == len(raw_items) - 1 and getattr(concept, "decoration_budget", 2) >= 3:
+                                    rule_x = round(bx + (bw - 84.0) * 0.5, 1) if just == "center" else round(bx, 1)
+                                    rres = await vc.batch([{
+                                        "id": "draw_shape",
+                                        "params": {
+                                            "shape": "rectangle", "x": rule_x, "y": round(by + bh + 10.0, 1),
+                                            "width": 84.0, "height": 3.5, "radius": 2, "fill": accent_col, "stroke": "none",
+                                            "name": f"rule_{z_canon}",
+                                        },
+                                    }])
+                                    r_cid = _batch_created_id(rres)
+                                    if r_cid is not None:
+                                        created_ids.append(r_cid)
+                                raw_gap = float(it.get("gap_after") if it.get("gap_after") is not None else max(16.0, 0.45 * sz))
+                                next_sz = 0.0
+                                if idx_it + 1 < len(raw_items):
+                                    nb = float(raw_items[idx_it + 1].get("size") or 32.0)
+                                    next_sz = max(22.0, round(nb * scale, 1)) if scale < 1.0 else nb
+                                gap = max(round(raw_gap * scale, 1) if scale < 1.0 else raw_gap, round(0.45 * sz, 1), round(0.32 * next_sz, 1), round(0.28 * bh, 1), 20.0) + ((2.0 * pad_y + 8.0) if badge_kind in ("bar", "pill") else 0.0)
+                                zone_cursors[ckey] = round(by + bh + gap, 1)
+                                created_bounds.append(b)
+                            if not overflowed:
+                                used_scale = scale
+                                break
+                        else:
+                            for ck, cv in saved_cursors.items():
+                                zone_cursors[ck] = cv
+                            return ToolResult(json.dumps(last_overflow or {"overflow": True, "zone": z_canon}))
+                        zone_placed_ids[z_canon] = list(created_ids)
+                        resp_obj: dict[str, Any] = {
                             "ok": True,
-                            "zone": zname,
+                            "zone": z_canon,
                             "ids": created_ids,
                             "bounds": created_bounds,
-                            "next_y": zone_cursors.get(zname if cols == 1 else f"{zname}__c0", zy),
-                        }))
+                            "next_y": zone_cursors.get(z_canon if cols == 1 else f"{z_canon}__c0", zy),
+                        }
+                        if used_scale < 1.0:
+                            resp_obj["auto_scaled"] = used_scale
+                        return ToolResult(json.dumps(resp_obj))
                     except VectorCraftError as e:
                         if created_ids:
                             try:
@@ -1742,11 +2078,21 @@ async def make_poster_freehand_v2_async(
                 "pre_measured": pre_measured,
                 "assets": ready_assets,
                 "icons": _suggested_icons(brief),
-                "instruction": "bg_art, logo, and QR are already placed and locked. Place ALL text using `place_in_zone` for each solved zone in `layout_plan.zones` (e.g. `zone_identity`, `zone_speaker_1`, `zone_speaker_2`, `zone_about`, `zone_list`, `zone_facts`, `zone_action`) — never put `text.create` in `vc_batch`. For speaker portraits, place the asset into `photo_rect_pt` via `vc_batch` `file.place`, and place their full verbatim name & role via `place_in_zone(zone='zone_speaker_1')`. Use `vc_batch` for shapes/cards/icons/styling.",
+                "instruction": "bg_art, logo, and QR are already placed and locked. Place ALL text using `place_in_zone` for each solved zone in `layout_plan.zones` (e.g. `zone_identity`, `zone_speaker_1`, `zone_speaker_2`, `zone_about`, `zone_list`, `zone_facts`, `zone_action`) — pass ALL items for a zone in a single `place_in_zone` call (never put `text.create` in `vc_batch`). For speaker portraits, place the asset into `photo_rect_pt` via `vc_batch` `file.place`, and place their full verbatim name & role via `place_in_zone(zone='zone_speaker_1')`. Use `vc_batch` for shapes/cards/icons/styling, sizing any CTA pill tightly around the `bounds` returned by `place_in_zone` (`[b.x-18, b.y-10, b.w+36, b.h+20]`).",
             }
             init_images = [bg_path] if bg_path else None
-            v2_tools = list(TOOLS) + [
-                {"type": "function", "function": {"name": "place_in_zone", "description": "Place text items inside a solved layout_plan zone using its automatic y cursor (no raw x/y). For speaker_1/speaker_2 zones it automatically targets text_rect_pt beside/below photo_rect_pt. Undoes and returns needed_height/free_height on overflow.", "parameters": {"type": "object", "properties": {"zone": {"type": "string"}, "columns": {"type": "integer"}, "align": {"type": "string"}, "items": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "font": {"type": "string"}, "style": {"type": "string"}, "size": {"type": "number"}, "color": {"type": "string"}, "tracking": {"type": "integer"}, "gap_after": {"type": "number"}, "column": {"type": "integer"}}, "required": ["text"]}}}, "required": ["zone", "items"]}}},
+            _macro_names = {
+                "build_title_two_tone", "build_eyebrow", "build_speaker_card",
+                "build_date_strip", "build_list_with_markers", "build_action_bar",
+                "build_fact_strip", "build_byline", "stack_text",
+                "measure_text", "fit_text",
+            }
+            base_tools = [
+                t for t in TOOLS
+                if not ("solver_score" in layout_plan and (t.get("function") or {}).get("name") in _macro_names)
+            ]
+            v2_tools = base_tools + [
+                {"type": "function", "function": {"name": "place_in_zone", "description": "Place styled text items inside a solved layout_plan zone using its automatic y cursor (no raw x/y). Supports badge ('bar' for highlighted tagline/subtitle strip, 'pill' for CTA pill) and bullet (accent dot for list items). Automatically adds bullet dots on zone_list, CTA pill on zone_action, and accent rule under speaker zones.", "parameters": {"type": "object", "properties": {"zone": {"type": "string"}, "columns": {"type": "integer"}, "align": {"type": "string"}, "items": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "font": {"type": "string"}, "style": {"type": "string"}, "size": {"type": "number"}, "color": {"type": "string"}, "tracking": {"type": "integer"}, "gap_after": {"type": "number"}, "column": {"type": "integer"}, "badge": {"type": "string", "enum": ["none", "bar", "pill"]}, "bullet": {"type": "boolean"}}, "required": ["text"]}}}, "required": ["zone", "items"]}}},
             ]
             final_text, counts = await llm.tool_loop(
                 DESIGNER_SYSTEM_V2,
@@ -1772,8 +2118,8 @@ async def make_poster_freehand_v2_async(
                 best = min(
                     snapshots,
                     key=lambda s: (
-                        sum(e.count("'") // 2 for e in s["errors"] if "missing from SVG" in e)
-                        + (50 if any("empty dead space" in e and "71%" in e for e in s["errors"]) else 0),
+                        10 * sum(e.count("'") // 2 for e in s["errors"] if "missing from SVG" in e)
+                        + (30 if any("empty dead space" in e for e in s["errors"]) else 0),
                         len(s["errors"]),
                         s["design_score"],
                         -s["round"],

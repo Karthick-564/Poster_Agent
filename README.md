@@ -90,3 +90,4 @@ So Qwen-Image paints the backgrounds and our own pipeline sets the real text. Th
 
 ## Third-party
 Icons in `brands/icons/` are from [Lucide](https://lucide.dev) (ISC/MIT). Fonts in `brands/fonts/` are Montserrat and Barlow (SIL OFL).
+  

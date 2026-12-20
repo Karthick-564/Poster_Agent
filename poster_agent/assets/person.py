@@ -347,13 +347,16 @@ def detect_all_faces_sorted(img: Image.Image, llm: Any = None) -> tuple[list[Hea
         tmp_p = Path(tf.name)
         try:
             rgb.save(tmp_p, format="JPEG", quality=92)
-            res = llm.generate_json(
-                "Detect ALL human faces. Return JSON with faces_norm list of [fx1, fy1, fx2, fy2] in 0..1000.",
-                "List every face box [fx1, fy1, fx2, fy2] in 0..1000.",
-                images=[tmp_p],
-                temperature=0.2,
-                reasoning_effort="none",
-            )
+            try:
+                res = llm.generate_json(
+                    "Detect ALL human faces. Reply ONLY with a JSON object: {\"faces_norm\": [[fx1, fy1, fx2, fy2], ...]} in 0..1000. Never return a bare array.",
+                    "Return {\"faces_norm\": [[fx1, fy1, fx2, fy2], ...]} with every face box in 0..1000.",
+                    images=[tmp_p],
+                    temperature=0.0,
+                    reasoning_effort="none",
+                )
+            except Exception:
+                res = {}
             for fb in (res or {}).get("faces_norm") or []:
                 if isinstance(fb, dict):
                     fb = fb.get("box") or fb.get("bbox") or fb.get("coords")
