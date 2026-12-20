@@ -24,6 +24,7 @@ from poster_agent.spec import AssetKind, Box, CanvasSpec
 
 
 # Story canvas role size tables: (min_pt, pref_pt, max_pt)
+# Seeded from defaults and updated from corpus priors (data/design_priors.json) when present.
 STORY_ROLE_SIZES: dict[str, tuple[float, float, float]] = {
     "title": (110.0, 130.0, 150.0),
     "tagline": (40.0, 46.0, 52.0),
@@ -33,6 +34,16 @@ STORY_ROLE_SIZES: dict[str, tuple[float, float, float]] = {
     "date": (40.0, 46.0, 52.0),
     "label": (22.0, 24.0, 28.0),
 }
+try:
+    from poster_agent.design_priors import role_size_table as _corpus_role_sizes
+    _cs = _corpus_role_sizes(1080.0)
+    for _rk in ("title", "tagline", "speaker_name", "speaker_role", "body", "date", "label"):
+        if _rk in _cs:
+            _mn, _pf, _mx = _cs[_rk]
+            # Clamp extreme P90 spikes (e.g. giant single-word display) so story solver stays balanced
+            STORY_ROLE_SIZES[_rk] = (round(max(18.0, min(_mn, 110.0)), 1), round(max(20.0, min(_pf, 136.0)), 1), round(max(24.0, min(_mx, 165.0)), 1))
+except Exception:
+    pass
 
 
 @dataclass

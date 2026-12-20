@@ -967,6 +967,10 @@ async def make_poster_freehand_v2_async(
         else:
             n_speakers = len(brief.speakers or []) + (1 if brief.chief_guest else 0)
             brief_texts = [v for _, v in brief.text_fields() if v]
+            from poster_agent.design_extractor import map_genre as _map_genre
+            from poster_agent.design_priors import format_genre_priors_summary as _fmt_priors
+            _inferred_genre = _map_genre("", " ".join(brief_texts), name)
+            _priors_summary = _fmt_priors(_inferred_genre)
             cd_user = json.dumps({
                 "canvas": {"format": fmt, "width_pt": canvas.width, "height_pt": canvas.height},
                 "brand": {"name": brand.name, "palette": brand.palette, "forbidden_grounds": brand.forbidden_grounds},
@@ -980,6 +984,7 @@ async def make_poster_freehand_v2_async(
                 "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
                 "fonts_available": fonts_available,
                 "genre_skills": skills,
+                "corpus_priors": _priors_summary,
                 "recent_fingerprints": recent_fps,
             }, ensure_ascii=False)
 
@@ -2181,10 +2186,35 @@ async def make_poster_freehand_v2_async(
         )
         if photo_selection_warnings:
             last_checks.setdefault("warnings", []).extend(photo_selection_warnings)
+        # Stage 0 / 4.6: record corpus logo manifest, style-conformance, and novelty checks
+        _logo_manifest: dict[str, Any] = {}
+        _style_conf: dict[str, Any] = {}
+        _novelty: dict[str, Any] = {}
+        try:
+            from poster_agent.design_priors import (
+                build_logo_manifest as _build_logo_manifest,
+                check_novelty as _check_novelty,
+                check_style_conformance as _check_style_conf,
+            )
+            _g = (concept_dict or {}).get("genre") or "other"
+            _logo_manifest = _build_logo_manifest(
+                canvas_w=canvas.width,
+                canvas_h=canvas.height,
+                bg_luminance=0.15 if (concept_dict or {}).get("ground_tone") == "dark" else 0.85,
+                genre=_g,
+            )
+            if png_path.exists():
+                _style_conf = _check_style_conf(png_path, _g)
+                _novelty = _check_novelty(png_path)
+        except Exception as _dp_exc:
+            notes.append(f"design_priors check skipped: {_dp_exc}")
         report = {
             "mode": "freehand_v2",
             "model": llm.name,
             "concept": concept_dict,
+            "logo_manifest": _logo_manifest,
+            "style_conformance": _style_conf,
+            "novelty": _novelty,
             "photo_selection": photo_selection_status,
             "photo_preps": photo_preps,
             "layout_plan": layout_plan,

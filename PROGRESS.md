@@ -35,3 +35,13 @@ Baseline before Stage 1 (branch `freehand-v2` created from `freedom` @ `e03df5d`
 - Cumulative deepseek LLM calls used: `80 / 150`.
 - Generated `contact_sheet.png` and `REPORT.md`.
 - Final regression suite (`--ignore=tests/test_decor.py --ignore=tests/test_skills.py`): `200 passed, 19 deselected` (0 regressions vs 208-2=206 baseline? Note: 200 passed includes all 12 tests in `tests/test_freehand.py`).
+
+
+---
+
+## Branch `design-priors` (Master Task)
+
+- **Phase 0 (Inventory):** Branch `design-priors` created from `ef8baec`. Corpus found: `38` files in `data/samples/designer_posters/` + `205` images (+ `poster_catalog.csv`) in `data/samples/catalog_posters/`. Both Ollama (`qwen3-vl`) and ComfyUI (`10.1.59.67`) timed out, so proceeding with deterministic CV/OCR + `poster_catalog.csv` semantic metadata.
+- **Phase 1–3 (Extraction, Aggregation, Rules + LOO Hold-Out):** Extracted `202` unique handmade posters (`38` duplicates skipped, `3` unreadable skipped) in `930.3s` into `data/design_priors_cache/corpus_features.json`, `data/design_priors.json`, and `docs/design_rules.md`. All `24/24` universal rules passed leave-one-out hold-out (`>= 60%`). Novelty P10 threshold = `0.2174`. Zero deepseek synthesis calls spent (`0 / 40`).
+- **Phase 4 (Apply):** Built `poster_agent/design_priors.py`. Softened `title_to_body_ratio` floor in `poster_agent/freehand.py` from `3.0x` to corpus P10 (`1.94x`). Seeded `STORY_ROLE_SIZES` in `poster_agent/zone_solver.py` from corpus P10/median/P90. Wired Stage 0 `logo_manifest`, Stage 1 `corpus_priors`, and Stage 4.6 `style_conformance` + `novelty` checks into `poster_agent/freehand_v2.py`.
+- **Phase 5 & Deliverables:** Evaluated all 8 benchmark posters via `scripts/eval_design_priors_benchmarks.py` -> `data/design_priors_benchmark_eval.json` and `outputs_review_v2/design_priors_contact_sheet.png` (`5/8` style-conformant, `7/8` novel, `4/8` pass both). Updated `REPORT.md`.

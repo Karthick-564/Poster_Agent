@@ -564,7 +564,7 @@ def _evaluate_design_checks(
     checks: dict[str, dict[str, Any]] = {}
     d_errors: list[str] = []
 
-    # 1. title_to_body_ratio >= 3.0
+    # 1. title_to_body_ratio >= corpus P10 (1.94x; softened from old hardcoded 3.0x guess)
     sizes = [float(n.get("size") or (_box_of(n).h * 0.7)) for n in active_type if _box_of(n) is not None]
     if len(sizes) >= 2:
         max_sz = max(sizes)
@@ -573,10 +573,18 @@ def _evaluate_design_checks(
         if smaller:
             body_sz = smaller[len(smaller) // 2]
             ratio = max_sz / max(body_sz, 1.0)
-            ok_ratio = ratio >= 3.0
-            checks["title_to_body_ratio"] = {"passed": ok_ratio, "ratio": round(ratio, 2), "title_pt": round(max_sz, 1), "body_pt": round(body_sz, 1)}
+            ratio_floor = 1.94
+            try:
+                from poster_agent.design_priors import load_priors
+                tbr_p10 = (load_priors().get("universal_stats", {}).get("type.title_to_body_ratio") or {}).get("p10")
+                if isinstance(tbr_p10, (int, float)) and tbr_p10 >= 1.5:
+                    ratio_floor = float(tbr_p10)
+            except Exception:
+                pass
+            ok_ratio = ratio >= ratio_floor
+            checks["title_to_body_ratio"] = {"passed": ok_ratio, "ratio": round(ratio, 2), "floor": round(ratio_floor, 2), "title_pt": round(max_sz, 1), "body_pt": round(body_sz, 1)}
             if not ok_ratio:
-                d_errors.append(f"title_to_body_ratio {ratio:.2f} < 3.0 (title {max_sz:.0f}pt vs body {body_sz:.0f}pt)")
+                d_errors.append(f"title_to_body_ratio {ratio:.2f} < {ratio_floor:.2f} (title {max_sz:.0f}pt vs body {body_sz:.0f}pt)")
         else:
             checks["title_to_body_ratio"] = {"passed": True, "ratio": None}
     else:

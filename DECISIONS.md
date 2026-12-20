@@ -32,3 +32,24 @@
 
 9. **Removed v2 Time Cap & Diff/Design-Check Blockers per Owner Direction**
    - **Changes**: Removed the `600s` default time cap (`time_cap_s=None` default in `freehand.py` and `freehand_v2.py`), removed the `recent_fingerprints` diff constraint and `Do not reuse recent layouts` constraint from `CREATIVE_DIRECTOR_SYSTEM` and `LAYOUT_PLAN_SYSTEM`, relaxed `_validate_layout_plan` strict calm/subject blockers so it doesn't burn 3 retries, made `_evaluate_render` `passed = not errors` (keeping `design_checks`/`design_score` as informational metrics rather than pass/fail blockers), and restored the 4 studio graphic craft cues (gradient+shadow hero title, CTA/hook pill, icons next to details, scrim/card depth) into `DESIGNER_SYSTEM_V2`.
+
+
+## Design Priors (`design-priors` branch)
+
+10. **Local VLM & ComfyUI Reachability Check**
+    - Checked `http://10.1.59.67:11434/api/tags` (Ollama `qwen3-vl:32b-instruct-q4_K_M`) and `http://10.1.59.67:8188/system_stats` (ComfyUI) on `2026-12-20`. Both timed out (LAN GPU PC unreachable).
+    - **Decision:** Proceed autonomously without blocking. Use the rich human-curated `data/samples/catalog_posters/poster_catalog.csv` (205 entries with `type`, `format`, `background`, `colour_mood`, `palette`, `typography`, `layout`, `hero`, `details_shown`) merged with deterministic CV/OCR extraction (`poster_agent/design_extractor.py`) across the entire deduplicated corpus (`designer_posters/` + `catalog_posters/`). Clearly mark any semantic field inferred from catalog/OCR rather than fresh VLM inference, and reserve `deepseek` strictly for synthesis (<= 40 calls) and benchmark runs.
+
+11. **8 Benchmark Brief Mapping**
+    - `Animal Welfare` -> `briefs/test_awf_v2`
+    - `Future Trends` -> `briefs/test_microsoft_ai_era_v2`
+    - `AI in Agriculture` -> `briefs/test_agri_speaker_v2`
+    - `Leadership Immersion` -> `briefs/test_lip_v2`
+    - `Aarambh` -> `briefs/freehand_cultural`
+    - `APJ tribute` -> `briefs/test_apj_v2`
+    - `Craftora` -> `briefs/side_terracotta_fest`
+    - `Robotics Day` -> `briefs/live_robotics_qwen`
+
+12. **Corpus Normalisation & Deduplication**
+    - Several files in `data/samples/designer_posters/` duplicate files in `data/samples/catalog_posters/`. Deduplicate by SHA-256 content hash (falling back to filename stem match) while tagging each record with its source folder.
+    - All geometry is normalised to `% of canvas width/height`; type cap-height is normalised to `% of canvas width` and equivalent `pt` on a 1080-wide canvas.
