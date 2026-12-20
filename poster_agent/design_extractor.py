@@ -417,7 +417,7 @@ def extract_text_blocks(bgr: np.ndarray, ocr_items: list[dict[str, Any]], logo_b
         items.append(it)
 
     if not items:
-        return {"blocks": [], "role_summary": {}, "num_axes": 0, "emphasis_count": 0, "total_chars": 0}
+        return {"blocks": [], "role_summary": {}, "num_axes": 0, "emphasis_count": 0, "total_chars": 0, "title_font_match": "unknown", "title_font_conf": 0.0, "avg_text_contrast": 0.0}
 
     # Measure per-line height (proxy for cap height), text color, weight, align
     measured: list[dict[str, Any]] = []

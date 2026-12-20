@@ -893,6 +893,7 @@ def search_arrangements(
     has_art: bool = True,
     recent_families: list[str] | None = None,
     subject_box: dict[str, Any] | list[float] | None = None,
+    genre: str | None = None,
 ) -> tuple[list[SolveResult], list[SolveResult]]:
     """Enumerate arrangement variants, solve each, return (ranked_feasible, infeasible)."""
     ci = build_inventory(brief, canvas, inventory, has_art=has_art)
@@ -901,12 +902,36 @@ def search_arrangements(
     obstacles = _obstacles_for(canvas, ci, subject_box=subject_box)
     variants = _build_arrangements(groups, ci)
 
+    # Corpus composition prior bonus (maps solver family -> corpus composition class)
+    comp_w: dict[str, float] = {}
+    if genre:
+        try:
+            from poster_agent.design_priors import composition_weights
+            comp_w = composition_weights(genre)
+        except Exception:
+            comp_w = {}
+    _fam_to_cls = {
+        "two_column": "split",
+        "split_left": "split",
+        "split_right": "split",
+        "stack_left": "stack",
+        "stack_center": "centred",
+        "top_art_stack": "banded",
+        "bottom_bleed": "bleed",
+        "editorial_offset": "offset",
+    }
+
     feasible: list[SolveResult] = []
     infeasible: list[SolveResult] = []
     for name, family, arr in variants:
         res = solve(name, family, arr, gmap, canvas, obstacles)
         if res.feasible:
             res.score, res.score_breakdown = _score_solution(res, canvas, recent_families=recent_families)
+            cls_key = _fam_to_cls.get(family, family)
+            prior_bonus = round(0.18 * float(comp_w.get(cls_key, 0.0)), 3)
+            if prior_bonus > 0:
+                res.score = round(res.score + prior_bonus, 3)
+                res.score_breakdown["corpus_prior_bonus"] = prior_bonus
             feasible.append(res)
         else:
             infeasible.append(res)

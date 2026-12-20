@@ -323,7 +323,12 @@ def resolve_handmade_preset(preset_or_genre: str | None) -> dict[str, Any]:
     return HANDMADE_STYLE_PRESETS[genre_map.get(key, "warm_monoline_craft")]
 
 
-def flux_prompt(art: ArtDirection, calm: CalmLayout | str) -> str:
+def flux_prompt(
+    art: ArtDirection,
+    calm: CalmLayout | str,
+    *,
+    priors_hints: dict[str, Any] | None = None,
+) -> str:
     """Prose caption for FLUX. Describes the scene and where it is busy/calm as a picture, never as a rule or a negation."""
     if isinstance(calm, str):
         calm = CalmLayout(text=calm)
@@ -364,6 +369,14 @@ def flux_prompt(art: ArtDirection, calm: CalmLayout | str) -> str:
         parts.append("Flat 2D vector poster illustration, crisp geometric shapes, strong silhouette, subtle tonal background wash or soft layered planes in muted brand tints so the ground is styled rather than stark blank white, not photorealistic.")
     else:
         parts.append("A full-bleed key visual with rich colour, strong depth and clear focal lighting, composed as a poster background.")
+    if priors_hints:
+        subj_pct = priors_hints.get("target_subject_share_pct")
+        calm_pct = priors_hints.get("target_calm_share_pct")
+        if subj_pct and calm_pct:
+            parts.append(
+                f"Keep the main subject compact (~{round(float(subj_pct))}% of the canvas) "
+                f"with at least ~{round(float(calm_pct))}% calm, smooth negative space fading gently into the ground for readable typography."
+            )
     if calm.text:
         parts.append(calm.text.rstrip(".") + ".")
     focus = focus_phrase(calm.busy_ranges)

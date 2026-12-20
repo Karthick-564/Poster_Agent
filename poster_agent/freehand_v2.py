@@ -137,6 +137,7 @@ INPUT
 brief (event_title, organizer, tagline, theme_lines, date, time, venue, cta, style_notes, meaning_hint), brand rules, fonts_available, genre notes, recent_fingerprints.
 
 HARD RULES
+- Corpus priors (`corpus_priors`): read the measured genre decision table frequencies (hero_type, ground_kind, composition, tone, colour_temp, top_type_voice). Treat them as strong guidance, NOT a template — if you depart from the dominant prior for this event's meaning, explicitly state WHY in `choice.why_others_lost` or `uncertainty_notes`.
 - Never invent facts about the event (guests, history, traditions, prices) that are not in the brief. Use only what the brief says.
 - If a name or word is in another language or you are unsure of its meaning, say what you think it means and how sure you are. Do not pretend.
 - Do not use these words as a feeling or idea: modern, vibrant, dynamic, sleek, professional, clean, elegant, innovative, cutting-edge.
@@ -264,11 +265,11 @@ All x, y, w, h are PERCENT of the canvas (0-100). Return ONE JSON object only, k
 DESIGNER_SYSTEM_V2 = """ROLE
 You are a senior poster designer finishing a poster in VectorCraft. The concept, art, logo, QR and layout zones are decided and pre-placed (those ids are locked). You decide the typography, hierarchy, emphasis and spacing. Your job is to make it look DESIGNED, not just correct. A centred stack of same-weight text on a background is the failure to avoid.
 
-INPUT: concept (idea, dominant_element, eye_path, mood, colours, type_voice, decoration_budget), content_roles (7 roles + <= 3 groups + footer), layout_plan zones, pre_measured text sizes, calm rectangles and subject box, genre notes, brand palette.
+INPUT: concept (idea, dominant_element, eye_path, mood, colours, type_voice, decoration_budget), content_roles (7 roles + <= 3 groups + footer), typography_recipes (measured corpus P10/median/P90 sizes, weights, cases, alignments and line lengths by role), layout_plan zones, pre_measured text sizes, calm rectangles and subject box, genre notes, brand palette.
 
 FIRST TURN: in the SAME message as your first tool call, write a DESIGN PLAN of 5 lines plus one line per group (its fields, its pattern, its sizes), then call the build batch / pattern macro tools:
  1 Axis: one alignment axis (left or centre), and why.
- 2 Tiers: tier 1 (title/hero), tier 2 (key info), tier 3 (everything else), with sizes. Tier 1 must be at least 3x tier 2 on its main word.
+ 2 Tiers: tier 1 (title/hero), tier 2 (key info), tier 3 (everything else), following `typography_recipes` (title-to-body ratio >= 1.94x corpus P10, never below legibility floors).
  3 Moves: 2 or 3 moves from the list below, each tied to the concept in one line.
  4 Space: three gap sizes you will reuse (related / group / section).
  5 Will not: what you are avoiding for this poster.
@@ -1121,6 +1122,7 @@ async def make_poster_freehand_v2_async(
                 brief, canvas, inventory,
                 has_art=(not has_sp_photos),
                 recent_families=recent_fams,
+                genre=concept.genre,
             )
             if pre_feas:
                 art_zs = [z for z in pre_feas[0].zones if z.kind == "art"]
@@ -1146,7 +1148,17 @@ async def make_poster_freehand_v2_async(
             if eff_med.lower().replace("-", "_") in ("handmade_illustration", "handmade", "flat_vector"):
                 if preset["prompt_cue"] not in eff_style:
                     eff_style = f"{eff_style}; {preset['prompt_cue']}".strip("; ")
-            eff_comp = f"{a.composition}. {pre_art_zone_hint}".strip(". ") if pre_art_zone_hint else a.composition
+            _priors_comp_hint = ""
+            try:
+                from poster_agent.design_priors import art_prompt_hints as _aph
+                _ah = _aph(concept.genre)
+                _priors_comp_hint = (
+                    f"Keep the main subject compact (~{round(_ah['target_subject_share_pct'])}% of canvas) "
+                    f"with at least ~{round(_ah['target_calm_share_pct'])}% calm space fading softly into the ground."
+                )
+            except Exception:
+                pass
+            eff_comp = ". ".join(p.strip(". ") for p in (a.composition, pre_art_zone_hint, _priors_comp_hint) if p and p.strip())
             art = ArtDirection(description=a.description, subject=a.subject, composition=eff_comp,
                                devices=a.devices, color_roles=a.color_roles, style=eff_style, lighting=a.lighting,
                                medium=eff_med, tone=a.tone, palette=[resolve_color(brand, c) for c in a.palette])
@@ -1206,6 +1218,7 @@ async def make_poster_freehand_v2_async(
                 has_art=(bg_path is not None and not has_sp_photos),
                 recent_families=recent_fams,
                 subject_box=(bg_art_map or {}).get("subject_box"),
+                genre=concept.genre,
             )
             if feasible_sols:
                 top_sol = feasible_sols[0]
@@ -1318,16 +1331,38 @@ async def make_poster_freehand_v2_async(
         orig_logo_path = (ROOT / rect_logo_meta.path).resolve()
         plate_hex = _logo_plate_hex(orig_logo_path) or "#1e2942"
 
-        # Sample logo zone luminance on bg_art (if present) to choose keyed white logo vs header strip
+        # Sample logo zone luminance on bg_art (if present) and drive Stage 0 placement from corpus logo_manifest
         safe = canvas.safe_box
-        target_w_pct = min(brand.logo_rules.max_width_pct, 42.0)
-        logo_w = round(canvas.width * (target_w_pct / 100.0), 1)
-        logo_h = round(logo_w / max(rect_logo_meta.aspect, 0.5), 1)
-        max_h = canvas.height * (brand.logo_rules.max_height_pct / 100.0)
-        if logo_h > max_h:
-            logo_h = round(max_h, 1)
-            logo_w = round(logo_h * max(rect_logo_meta.aspect, 0.5), 1)
-        logo_x, logo_y = round(safe.x, 1), round(safe.y, 1)
+        _init_bg_lum = 0.15 if concept.ground_tone == "dark" else 0.85
+        try:
+            from poster_agent.design_priors import build_logo_manifest as _s0_logo_manifest
+            _s0_manifest = _s0_logo_manifest(
+                canvas_w=canvas.width,
+                canvas_h=canvas.height,
+                bg_luminance=_init_bg_lum,
+                genre=concept.genre,
+            )
+            _lx, _ly, _lw, _lh = _s0_manifest["logo_rect_pt"]
+            _max_w = canvas.width * (min(brand.logo_rules.max_width_pct, 42.0) / 100.0)
+            logo_w = round(min(_lw, _max_w), 1)
+            logo_h = round(logo_w / max(rect_logo_meta.aspect, 0.5), 1)
+            max_h = canvas.height * (brand.logo_rules.max_height_pct / 100.0)
+            if logo_h > max_h:
+                logo_h = round(max_h, 1)
+                logo_w = round(logo_h * max(rect_logo_meta.aspect, 0.5), 1)
+            logo_x = round(max(safe.x, min(safe.right - logo_w, _lx)), 1)
+            logo_y = round(max(safe.y, _ly), 1)
+            if _s0_manifest.get("missing_variants"):
+                notes.append(f"stage0_logo: missing variants={_s0_manifest['missing_variants']}")
+        except Exception:
+            target_w_pct = min(brand.logo_rules.max_width_pct, 42.0)
+            logo_w = round(canvas.width * (target_w_pct / 100.0), 1)
+            logo_h = round(logo_w / max(rect_logo_meta.aspect, 0.5), 1)
+            max_h = canvas.height * (brand.logo_rules.max_height_pct / 100.0)
+            if logo_h > max_h:
+                logo_h = round(max_h, 1)
+                logo_w = round(logo_h * max(rect_logo_meta.aspect, 0.5), 1)
+            logo_x, logo_y = round(safe.x, 1), round(safe.y, 1)
         use_keyed_logo = (concept.ground_tone == "dark")
         if bg_path is not None:
             with Image.open(bg_path) as bim:
@@ -2068,11 +2103,29 @@ async def make_poster_freehand_v2_async(
                     return ToolResult(json.dumps(tool_checks, ensure_ascii=False, indent=1), images=[png_path])
                 return ToolResult(json.dumps({"error": f"unknown tool {tool_name!r}"}))
 
+            _typo_recipes: dict[str, Any] = {}
+            try:
+                from poster_agent.design_priors import load_priors as _lp_load, role_size_table as _rst
+                _pr = _lp_load()
+                _ts_raw = _pr.get("type_scale") or {}
+                _rs_pt = _rst(canvas.width, priors=_pr)
+                for _rk, _rng in _rs_pt.items():
+                    _meta = _ts_raw.get(_rk if _rk != "body" else "description") or {}
+                    _typo_recipes[_rk] = {
+                        "pt_min_pref_max": list(_rng),
+                        "case": ((_meta.get("case") or {}).get("top")),
+                        "weight": ((_meta.get("weight") or {}).get("top")),
+                        "align": ((_meta.get("align") or {}).get("top")),
+                        "chars_per_line_med": ((_meta.get("chars_per_line") or {}).get("median")),
+                    }
+            except Exception:
+                pass
             brief_payload = {
                 "canvas": canvas_info,
                 "brand": brand_info,
                 "brief": brief.model_dump(exclude_none=True, exclude_defaults=True),
                 "content_roles": content_roles,
+                "typography_recipes": _typo_recipes,
                 "concept": concept_dict,
                 "layout_plan": layout_plan,
                 "genre_skill": matched_skill,
