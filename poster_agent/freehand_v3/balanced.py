@@ -39,13 +39,27 @@ def art_brief(original):
 Choose a lead for each idea from image, typography or information. Use copy_budget
 as a scale estimate before reserving the mark, display type and group spacing.
 Describe the usable reading area and how groups share it in direction. For dense
-briefs explore an information-led option. Let the actual opportunity or subject
+briefs explore an information-led option. In direction specify one visual cue from
+the subject, how it carries across image and reading areas, the accent's job and
+the type hierarchy. Leave local gradients, rules and pattern work to the renderer.
+Let the actual opportunity or subject
 outrank generic introductory words. State whether the art is full bleed, a crop,
 a cutout or editable graphics. With artwork=none use prompt for a distinct vector
 or lettering concept instead of an image request. No photograph is required."""
 
 
 COMPOSE = """
+Plan one visual identity across the whole canvas. Carry a material, angle, line or
+color from the subject into the headline and details. For dense copy, shape the
+reading areas with a restrained tonal transition, margin motif, or color grouping.
+Keep texture away from small type. Leave deliberate negative space. Avoid a detached
+photo strip between two blank panels. Use only treatments that serve this brief.
+Optional surfaces (up to 8): each {kind,box:[x,y,width,height],color:"#RRGGBB",
+opacity:1..100,z:0..19}. Default z 3 above full art, below photo layers at 5
+and edges at 8. Choose z accordingly. Gradient kind "gradient" requires end hex,
+axis "x" (left to right), "y" (down) or "diagonal". Linework kinds "waves",
+"grid","stripes","rays" take count 2..48, weight 1..16. Use low opacity for
+linework. For a unique watermark use a custom graphics path. Stay in canvas.
 Choose the reading order from the brief and copy_budget. Preserve the measured
 body size by rebreaking phrases, widening spans or reducing the picture footprint.
 Let the audience see the specific offer, requirements and action in that order
@@ -343,6 +357,13 @@ def asset_issues(args, plan, canvas, ink=()):
             for index, (left, top, right, bottom) in enumerate(ink):
                 if x-pad < right and x+a+pad > left and y-pad < bottom and y+b+pad > top:
                     issues.append(f"Leave {pad}px between {name} and line {index}")
+        for surface in plan.get("surfaces", []):
+            if (surface["kind"] != "gradient" or surface.get("opacity", 100) < 100
+                    or surface.get("z", 3) <= layer):
+                continue
+            u, v, c, d = surface["box"]
+            if u <= x and v <= y and u+c >= x+a and v+d >= y+b:
+                issues.append(f"{name} covered by gradient")
         for rect in plan.get("rectangles", []):
             u, v, c, d = rect[:4]
             style = rect[5] if len(rect) > 5 else {}

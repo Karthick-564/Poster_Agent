@@ -11,6 +11,63 @@ from poster_agent.layout.icons import choose_icon
 ICONS = Path(__file__).resolve().parents[2] / "brands/icons"
 
 
+class Surface(BaseModel):
+    """A local gradient or a group of parallel strokes in one canvas region."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    box: tuple[float, float, float, float]
+    kind: Literal["gradient", "waves", "rays", "grid", "stripes"]
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    end: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    axis: Literal["x", "y", "diagonal"] = "y"
+    opacity: int = Field(default=100, ge=1, le=100)
+    count: int = Field(default=10, ge=2, le=48)
+    weight: float = Field(default=2, gt=0, le=16)
+    z: int = Field(default=3, ge=0, le=19)
+
+    def strokes(self):
+        _, _, w, h = self.box
+        for i in range(self.count):
+            t = i / (self.count-1)
+            x, y = w*t, h*t
+            if self.kind == "waves":
+                y = .15*h + .7*y
+                yield f"M0 {y} C{w*.4} {y-.45*h} {w*.6} {y+.45*h} {w} {y}"
+            elif self.kind == "rays":
+                yield f"M0 {h} L{x} 0 M0 {h} L{w} {y}"
+            else:
+                if self.kind == "grid" or self.axis == "x":
+                    yield f"M{x} 0 V{h}"
+                if self.kind == "grid" or self.axis == "y":
+                    yield f"M0 {y} H{w}"
+                if self.kind == "stripes" and self.axis == "diagonal":
+                    yield f"M0 {y} L{x} 0 M{x} {h} L{w} {y}"
+
+
+def prepare_surfaces(plan, canvas, out):
+    items = plan.get("surfaces", [])
+    if not isinstance(items, list) or len(items) > 8:
+        raise ValueError("Expected up to eight surfaces")
+    layers = []
+    for i, item in enumerate(items):
+        s = Surface.model_validate(item)
+        x, y, w, h = s.box
+        if min(x, y) < 0 or min(w, h) <= 0 or x+w > canvas[0] or y+h > canvas[1]:
+            raise ValueError("Surface must fit the canvas")
+        if s.kind == "gradient":
+            if not s.end:
+                raise ValueError("Gradient requires an end color")
+            layers.append((s, None))
+            continue
+        target = out / f"surface_{i}.svg"
+        target.write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+            f'viewBox="0 0 {w} {h}"><path d="{" ".join(s.strokes())}" '
+            f'stroke="{s.color}" stroke-width="{s.weight}" fill="none"/></svg>',
+            encoding="utf8")
+        layers.append((s, target))
+    return layers
+
+
 class Edge(BaseModel):
     """Depths measured inward from the named edge, left to right."""
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)

@@ -166,6 +166,11 @@ def test_balanced_asset_priority(tmp_path):
                 photos=[dict(source=1, box=[480,10,100,40])])
     issues = asset_issues(args, plan, (600,800))
     assert issues == ["photo 1 covered by rectangle"]
+    wash = dict(kind="gradient", box=[0,0,600,100], z=9, color="#ffffff", end="#333333")
+    layered = dict(plan, rectangles=[], surfaces=[wash])
+    assert asset_issues(args, layered, (600,800)) == ["photo 1 covered by gradient"]
+    wash["opacity"] = 20
+    assert not asset_issues(args, layered, (600,800))
     plan["photos"][0]["z"] = 20
     assert not asset_issues(args, plan, (600,800))
     plan["photos"] = []
@@ -514,3 +519,40 @@ def test_vectorcraft_type_only(tmp_path):
     assert not (out/"background.png").exists()
     with Image.open(out/"poster.png") as poster:
         assert poster.convert("RGB").getpixel((300,460)) == (255,0,0)
+
+
+def test_background_surface_validation(tmp_path):
+    from poster_agent.freehand_v3.graphics import prepare_surfaces
+    base = dict(kind="grid",box=[0,0,100,100],color="#123456")
+    for invalid in (dict(count=1000), dict(color="red"), dict(kind="gradient"),
+                    dict(box=[50,0,100,100]),dict(opacity=120),dict(z=30)):
+        with pytest.raises(ValueError):
+            prepare_surfaces({"surfaces":[dict(base,**invalid)]},[100,100],tmp_path)
+    with pytest.raises(ValueError):
+        prepare_surfaces({"surfaces":[base]*9},[100,100],tmp_path)
+    import xml.etree.ElementTree as ET
+    for kind in ("waves","grid","stripes","rays"):
+        [(style,path)] = prepare_surfaces({"surfaces":[dict(base,kind=kind)]},[100,100],tmp_path)
+        assert ET.parse(path).getroot()[0].attrib["d"].startswith("M")
+
+
+@pytest.mark.slow
+def test_gradient_and_motif_in_production_render(tmp_path):
+    logo = tmp_path/"logo.png"
+    _contrast_mark(logo)
+    (tmp_path/"brief.json").write_text(json.dumps(dict(canvas=[600,600],fields={"title":"Open"})))
+    plan = dict(base="#FFFFFF", opacity=0, logo=[30,20,230], subjects=[],
+                surfaces=[dict(kind="gradient",box=[100,200,400,160],color="#FF0000",end="#0000FF",axis="x"),
+                          dict(kind="grid",box=[100,400,400,150],color="#000000",count=5,weight=6,opacity=40)],
+                lines=[["title",0,30,95,500,46,"ui","#111111","left"]])
+    (tmp_path/"plan.json").write_text(json.dumps(plan))
+    out = tmp_path/"out"
+    main([str(tmp_path/"brief.json"),str(out),"--direct","--balanced","--logo",str(logo),
+          "--no-art","--plan",str(tmp_path/"plan.json")])
+    with Image.open(out/"poster.png") as poster:
+        rgb = poster.convert("RGB")
+        assert rgb.getpixel((50,260)) == (255,255,255)
+        assert rgb.getpixel((120,260))[0] > 200
+        assert rgb.getpixel((480,260))[2] > 200
+        assert 120 < rgb.getpixel((300,425))[0] < 190
+        assert rgb.getpixel((350,425)) == (255,255,255)

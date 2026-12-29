@@ -176,6 +176,21 @@ def commands(args, canvas, fields, plan, *, include_text=True, art_only=False):
                 photo_layers.remove(photo)
     if art_only:
         return steps, []
+    def draw_surface(s, target):
+        if target:
+            draw_edge(target, list(s.box), s.opacity)
+            return
+        x, y, w, h = s.box
+        end = [x if s.axis == "y" else x+w, y if s.axis == "x" else y+h]
+        stops = [dict(offset=i, color=c, opacity=1) for i, c in enumerate((s.color, s.end))]
+        ref = add("shape.rectangle", x=x, y=y, width=w, height=h) + ".id"
+        add("paint.setFill", ids=[ref], gradient=dict(kind="linear", start=[x,y], end=end, stops=stops))
+        add("paint.setStroke", ids=[ref], none=True)
+        if s.opacity < 100:
+            add("object.setProps", ids=[ref], opacity=s.opacity)
+
+    for s, target in getattr(args, "surfaces", []):
+        layers.append((s.z, partial(draw_surface, s, target)))
     for x, y, u, v, color, alpha in plan.get("fades", []):
         stops = [dict(offset=0, color=color, opacity=alpha), dict(offset=1, color=color, opacity=0)]
         box = [0, 0, *canvas]
@@ -578,6 +593,7 @@ async def render_candidate(args, data, fields, plan, out, paths, regions=None):
     width, height = data["canvas"]
     args = copy(args)
     args.graphics = graphics.prepare(plan, fields, out)
+    args.surfaces = graphics.prepare_surfaces(plan, data["canvas"], out)
     args.edges = graphics.prepare_edges(plan, data["canvas"], out)
     if "foreground_z" in plan:
         args.foreground = out / "foreground.png"

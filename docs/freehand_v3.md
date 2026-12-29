@@ -507,3 +507,31 @@ runs retain the draft and exit with an error. Saved plans warn unless
 --readable is enabled. Selection compares the unwashed crop with the rendered
 background for each frame. When the frame is unchanged, the original subject
 regions stay protected.
+
+### Background design in Balanced mode
+
+The director describes one cue connecting the subject, typography and reading
+areas. The layout planner can use existing color fields, curved edges, custom
+paths, clipped photos and fades, plus an optional surfaces array. Preserve clear
+space wherever small type needs it. The reviewer evaluates whether the picture
+and information belong together and whether decoration distracts from the brief.
+
+Example plan fragment
+
+```json
+{
+  "surfaces": [
+    {"kind":"gradient","box":[0,0,1080,480],"color":"#FFFDF7","end":"#F1E3CA","axis":"diagonal","z":3},
+    {"kind":"waves","box":[760,0,320,450],"color":"#875318","count":12,"weight":2,"opacity":10,"z":4}
+  ]
+}
+```
+
+Each box uses canvas pixels in x, y, width, height order. Up to eight surfaces
+can be placed with z from 0 to 19 (default 3) and opacity from 1 to 100 percent
+(default 100). A full canvas image sits beneath surfaces. The default photo
+layer is 5 and edges are 8. Match z to the actual stack. Gradients are native
+VectorCraft fills with x, y or diagonal direction. Linework uses local SVG
+assets with 2–48 strokes per family and weight above 0 through 16. Available
+patterns are waves, grid, stripes and rays. Keep the generated SVG files with
+the editable project. Older plans without surfaces need no migration.

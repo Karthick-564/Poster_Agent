@@ -84,7 +84,10 @@ room from imbalance that crowds another region. Intentional asymmetry and overla
 attention, and whether marks remain recognisable and integrated without overpowering the message.
 5. Concept and craft. Does the relationship between words and art give this event a recognisable
 identity? Would swapping in an unrelated headline leave the design equally plausible? Check tone,
-crop and subject visibility. Avoid speculative scene corrections. Restraint can be intentional.
+crop and subject visibility. Trace how the headline, picture and detail area connect.
+Flag detached photo strips, unrelated decoration or unfinished space only when you can
+name the visible break and its effect. A quiet background can be intentional.
+Avoid speculative scene corrections.
 
 Write to the designer in plain language. Locate the problem and explain its consequence.
 Skip inventories of fonts and colours, compulsory praise and unsupported taste claims.
