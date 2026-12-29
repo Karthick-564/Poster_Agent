@@ -9,16 +9,17 @@ from PIL import Image
 from poster_agent.ingest.brief import Brief
 from poster_agent.llm.base import LLM, LLMError
 from poster_agent.llm.tokenharbor import TokenHarborLLM
+from .principles import ART_GUIDANCE, LAYOUT_GUIDANCE
 
 SIZES = {"story": 1920, "fourfive": 1350, "square": 1080}
-DIRECTOR = """Choose a visual subject that makes this university event recognizable at a glance.
+DIRECTOR = ART_GUIDANCE + "\n" + """Choose a visual subject that makes this university event recognizable at a glance.
 Prefer a specific activity from the event and its setting. Avoid generic technology props,
 arbitrary metaphors and empty color fields. Use an abstract treatment when explicitly requested. Return JSON
 with one key prompt containing a 50-100 word English photographic art direction for FLUX.
 Describe the visual subject, its scale, location and lighting. Leave calm areas for the
-designer, including a dark upper edge. Avoid cartoons. No text, logos, signage, captions
+designer. Avoid cartoons. No text, logos, signage, captions
 or references to typography, layouts or poster design. No event copy or personal data."""
-PROMPT = """Design one striking editorial college poster for adult students. Inspect the supplied
+PROMPT = LAYOUT_GUIDANCE + "\n" + """Design one editorial college poster for adult students. Inspect the supplied
 art. Preserve its focal point and use quiet space deliberately. No panels or cartoons.
 Keep photos recognizable at 85-100 percent opacity. Use localized fades under type.
 For a landscape photo you may add panorama: [topY,featherPx] to show its full width
@@ -51,6 +52,10 @@ def plan(llm: LLM, brief: Brief, images: list[Path], feedback: dict | None = Non
     data = request(brief)
     if feedback:
         data["review"] = feedback
+    return visual_request(llm, PROMPT, data, images)
+
+
+def visual_request(llm, instruction, data, images, *, max_edge=675):
     # The adapter assumes small files are PNG. Re-encode to match its MIME type,
     # limit request sizes and keep source metadata off the wire.
     with TemporaryDirectory() as folder:
@@ -58,25 +63,31 @@ def plan(llm: LLM, brief: Brief, images: list[Path], feedback: dict | None = Non
         for i, path in enumerate(images):
             preview = Path(folder) / f"{i}.png"
             with Image.open(path) as source:
-                source.thumbnail((675, 675))
+                source.thumbnail((max_edge, max_edge))
                 image = source.convert("RGB")
                 image.info.clear()
                 image.save(preview)
             previews.append(preview)
-        return llm.generate_json(PROMPT, json.dumps(data, ensure_ascii=False),
+        return llm.generate_json(instruction, json.dumps(data, ensure_ascii=False),
                                  images=previews, temperature=0.6)
 
 
 def deepseek(brief, images, feedback=None, *, director=False):
+    def submit(llm):
+        if director:
+            return llm.generate_json(DIRECTOR, json.dumps(request(brief)), temperature=0.85)
+        return plan(llm, brief, images, feedback)
+
+    return with_deepseek(submit)
+
+
+def with_deepseek(submit):
     for slot, key in enumerate(("TOKENHARBOR_API_KEY", "TOKENHARBOR_API_KEY2"), 1):
         llm = TokenHarborLLM(model="deepseek-v4.1-flash:free", api_key_env=key,
                              timeout=300, retries=1, reasoning_effort="low")
         for attempt in range(2):
             try:
-                if director:
-                    result = llm.generate_json(DIRECTOR, json.dumps(request(brief)), temperature=0.85)
-                else:
-                    result = plan(llm, brief, images, feedback)
+                result = submit(llm)
                 return result, dict(slot=slot, model=llm.model, network_retries=attempt, **llm.last_usage)
             except LLMError as exc:
                 if attempt == 0 and "failed: network error:" in str(exc):

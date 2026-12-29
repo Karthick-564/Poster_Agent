@@ -13,11 +13,17 @@ from .art import generate
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    from .critic import MODELS, GEMMA
+    parser.add_argument("--critic", nargs="?", const=GEMMA, choices=MODELS,
+                        help="Send printable fields and poster previews to OpenRouter for independent review")
+    parser.add_argument("--start-plan", type=Path, help="Start critic review from a saved composition on supplied art")
     parser.add_argument("brief", type=Path)
     parser.add_argument("out", type=Path, help="Fresh directory for this draft")
     parser.add_argument("--logo", type=Path, required=True)
     art = parser.add_mutually_exclusive_group()
     art.add_argument("--art", type=Path)
+    art.add_argument("--no-art", action="store_true",
+                     help="Compose with type, vector graphics and supplied assets without image generation")
     art.add_argument("--generate-at", metavar="COMFY_URL",
                      help="DeepSeek directs FLUX, then sees the generated art at TokenHarbor")
     parser.add_argument("--seed", type=int, default=1)
@@ -31,7 +37,47 @@ def main(argv=None):
     parser.add_argument("--feedback", help="Feedback to include with previous plan")
     parser.add_argument("--preview", type=Path, help="Previous preview for visual revision")
     parser.add_argument("--repairs", type=int, choices=range(4), default=0)
+    parser.add_argument("--readable", action="store_true", help="Exit with an error if the direct draft fails the 360px readability audit")
+    parser.add_argument("--keep-logo", action="store_true", help="Keep supplied KCT artwork unchanged")
+    parser.add_argument("--balanced", action="store_true", help="Compose freely with readability and asset checks")
+    parser.add_argument("--visual-review", action="store_true",
+                        help="Send the rendered draft including logos, photos and copy to the Balanced revision model")
+    parser.add_argument("--creative-first", action="store_true", help="Compose freely before reviewing measurements")
+    parser.add_argument("--creative", action="store_true", help="Explore art directions, enable layered typography and compare spatial drafts")
+    parser.add_argument("--logo-variant", nargs=2, action="append", default=[], metavar=("NAME", "FILE"))
+    parser.add_argument("--compare-plan", type=Path, help="Compare a second local plan against --plan")
+    parser.add_argument("--spatial", action="store_true", help="Review measured placement in a second direct planning call")
+    parser.add_argument("--knowledge", action="store_true", help="Add local design observations to direct planner prompts")
+    parser.add_argument("--direct", action="store_true", help="Place individual lines from YAML or canvas and fields JSON")
+    parser.add_argument("--copy", type=Path, help="Local printable field values for direct mode")
+    parser.add_argument("--photo", action="append", type=Path, default=[], help="Local photo for direct mode, repeatable")
+    parser.add_argument("--qr", type=Path)
+    parser.add_argument("--portrait-crop", nargs=3, type=int, metavar=("CX", "CY", "DIAMETER"))
+    parser.add_argument("--logo-aspect", type=float)
     args = parser.parse_args(argv)
+    if args.no_art and not (args.direct and args.balanced):
+        parser.error("--no-art requires --direct --balanced")
+    if args.critic and not args.visual_review:
+        parser.error("--critic requires --visual-review")
+    if args.start_plan and not (args.critic and args.art):
+        parser.error("--start-plan requires --critic and --art")
+    if args.visual_review and not (args.direct and args.balanced and args.deepseek):
+        parser.error("--visual-review requires --direct --balanced --deepseek")
+    if args.visual_review and args.copy:
+        parser.error("--copy stays local and cannot be sent in a rendered draft")
+    if args.compare_plan and not args.plan:
+        parser.error("--compare-plan requires --plan")
+    if args.balanced and (args.creative_first or args.creative):
+        parser.error("Choose --balanced alone as the creative mode")
+    if args.creative_first or args.balanced:
+        args.creative = True
+    if args.creative or args.compare_plan:
+        args.spatial = True
+    if args.direct:
+        from .direct import run
+        return asyncio.run(run(args, parser))
+    if args.keep_logo or args.logo_variant or args.spatial or args.knowledge or args.readable or args.photo or args.copy or args.qr or args.portrait_crop or args.logo_aspect is not None:
+        parser.error("Direct asset options require --direct")
     if args.brief.is_dir():
         args.brief = args.brief / "brief.yaml"
     brief = load_brief(args.brief)

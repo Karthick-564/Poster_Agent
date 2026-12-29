@@ -30,3 +30,6 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-m 'not slow'"  # plain `pytest -q` is the fast suite; `pytest -q -m slow` runs the VectorCraft render tests
 markers = ["slow: renders through VectorCraft (run before a release or after changing the compiler/checks)"]
+
+[tool.setuptools.package-data]
+"poster_agent.freehand_v3" = ["knowledge.json"]

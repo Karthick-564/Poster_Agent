@@ -1,0 +1,412 @@
+{
+  "achievement/congratulations": {
+    "art": "An authentic award or achievement image provides the focal point.",
+    "composition": {
+      "banded": 4,
+      "centred": 5,
+      "split": 2,
+      "stack": 3
+    },
+    "count": 14,
+    "keywords": [
+      "congratulations",
+      "achievement",
+      "award",
+      "accreditation"
+    ],
+    "layout": "A single achievement or result carries greater emphasis than the supporting context.",
+    "logo_alignment": {
+      "left": 4,
+      "right": 10
+    },
+    "title_ratio": 2.5,
+    "tones": {
+      "dark": 5,
+      "light": 9
+    }
+  },
+  "admission/programme": {
+    "art": "A real activity gives the program a recognizable visual identity.",
+    "composition": {
+      "banded": 6,
+      "centred": 2,
+      "split": 7,
+      "stack": 1
+    },
+    "count": 16,
+    "keywords": [
+      "admission",
+      "admissions",
+      "programme",
+      "courses",
+      "study abroad",
+      "enrolment"
+    ],
+    "layout": "Program names and their durations share an accent, with quieter descriptions.",
+    "logo_alignment": {
+      "center": 1,
+      "left": 2,
+      "right": 11
+    },
+    "title_ratio": 2.6,
+    "tones": {
+      "dark": 7,
+      "light": 5,
+      "mid": 4
+    }
+  },
+  "alumni": {
+    "art": "A familiar campus landmark grounds the memory of a particular year.",
+    "composition": {
+      "banded": 2,
+      "centred": 3,
+      "offset": 1,
+      "split": 3
+    },
+    "count": 9,
+    "keywords": [
+      "alumni",
+      "reunion",
+      "batch"
+    ],
+    "layout": "The year or anniversary number acts as part of the headline.",
+    "logo_alignment": {
+      "center": 4,
+      "left": 4,
+      "right": 1
+    },
+    "title_ratio": 3.0,
+    "tones": {
+      "dark": 1,
+      "light": 8
+    }
+  },
+  "campaign/awareness": {
+    "art": "A recognizable object supplies both the palette and a recurring visual motif.",
+    "composition": {
+      "banded": 2,
+      "bleed": 1,
+      "centred": 2,
+      "split": 4,
+      "stack": 1
+    },
+    "count": 10,
+    "keywords": [
+      "awareness",
+      "mental health",
+      "campaign",
+      "soil day"
+    ],
+    "layout": "One call to action stands apart from supporting facts.",
+    "logo_alignment": {
+      "center": 3,
+      "left": 5,
+      "right": 1
+    },
+    "title_ratio": 2.7,
+    "tones": {
+      "dark": 1,
+      "light": 8,
+      "mid": 1
+    }
+  },
+  "commemoration": {
+    "art": "A campus landmark or student project connects the occasion to the institution.",
+    "composition": {
+      "banded": 3,
+      "centred": 10,
+      "split": 3,
+      "stack": 2
+    },
+    "count": 18,
+    "keywords": [
+      "foundation day",
+      "technology day",
+      "anniversary",
+      "independence day",
+      "commemoration"
+    ],
+    "layout": "The occasion and its theme form a compact title with contrasting weights.",
+    "logo_alignment": {
+      "center": 1,
+      "left": 5,
+      "right": 12
+    },
+    "title_ratio": 3.3,
+    "tones": {
+      "dark": 4,
+      "light": 12,
+      "mid": 2
+    }
+  },
+  "conference/summit": {
+    "art": "A discipline-specific motif frames a single focal image.",
+    "composition": {
+      "banded": 3,
+      "centred": 6,
+      "split": 6,
+      "stack": 1
+    },
+    "count": 16,
+    "keywords": [
+      "conference",
+      "summit",
+      "conclave",
+      "symposium"
+    ],
+    "layout": "Repeated speaker names share a baseline rhythm and equal visual weight.",
+    "logo_alignment": {
+      "center": 5,
+      "left": 7,
+      "right": 4
+    },
+    "title_ratio": 2.8,
+    "tones": {
+      "dark": 5,
+      "light": 11
+    }
+  },
+  "cultural": {
+    "art": "A stage prop or material texture sets the mood with a natural accent color.",
+    "composition": {
+      "banded": 2,
+      "centred": 4,
+      "split": 7,
+      "stack": 1
+    },
+    "count": 14,
+    "keywords": [
+      "theatre",
+      "drama",
+      "dance",
+      "book fest",
+      "concert",
+      "music",
+      "cultural"
+    ],
+    "layout": "Expressive title lettering leaves a clear pause before the practical details.",
+    "logo_alignment": {
+      "left": 7,
+      "right": 7
+    },
+    "title_ratio": 3.7,
+    "tones": {
+      "dark": 3,
+      "light": 9,
+      "mid": 2
+    }
+  },
+  "event": {
+    "art": "A candid moment or familiar campus setting gives the event a local identity.",
+    "composition": {
+      "banded": 5,
+      "centred": 7,
+      "split": 7
+    },
+    "count": 19,
+    "keywords": [
+      "event",
+      "celebration"
+    ],
+    "layout": "A distinctive title anchors the event information to a shared alignment.",
+    "logo_alignment": {
+      "center": 4,
+      "left": 5,
+      "right": 10
+    },
+    "title_ratio": 3.3,
+    "tones": {
+      "dark": 6,
+      "light": 13
+    }
+  },
+  "festival/wishes": {
+    "art": "One cultural object or campus silhouette establishes place. Its material supplies the palette.",
+    "composition": {
+      "banded": 5,
+      "centred": 10,
+      "split": 1,
+      "stack": 2
+    },
+    "count": 18,
+    "keywords": [
+      "festival",
+      "onam",
+      "pongal",
+      "diwali",
+      "ugadi",
+      "wishes",
+      "christmas",
+      "holi"
+    ],
+    "layout": "A bold festival name pairs with a quieter expressive greeting. Event details share a clear axis.",
+    "logo_alignment": {
+      "center": 2,
+      "left": 5,
+      "right": 11
+    },
+    "title_ratio": 5.9,
+    "tones": {
+      "dark": 9,
+      "light": 8,
+      "mid": 1
+    }
+  },
+  "hiring": {
+    "art": "Team activity or equipment anchors the photograph at an edge.",
+    "composition": {
+      "centred": 1,
+      "split": 5,
+      "stack": 1
+    },
+    "count": 7,
+    "keywords": [
+      "recruitment",
+      "hiring",
+      "vacancies",
+      "applications",
+      "join the team",
+      "audition"
+    ],
+    "layout": "A compact qualifier distinguishes the role within a bold campaign headline.",
+    "logo_alignment": {
+      "center": 1,
+      "left": 2,
+      "right": 3
+    },
+    "title_ratio": 3.5,
+    "tones": {
+      "light": 7
+    }
+  },
+  "invitation": {
+    "art": "Architectural details and understated color frame a formal invitation.",
+    "composition": {
+      "split": 5
+    },
+    "count": 5,
+    "keywords": [
+      "invite",
+      "invitation",
+      "cordially"
+    ],
+    "layout": "A restrained title and small separators distinguish hosts from the schedule.",
+    "logo_alignment": {
+      "right": 4
+    },
+    "title_ratio": null,
+    "tones": {
+      "light": 5
+    }
+  },
+  "launch/inauguration": {
+    "art": "A restrained detail from the venue or discipline leaves breathing room for the guest.",
+    "composition": {
+      "banded": 3,
+      "centred": 6,
+      "split": 7
+    },
+    "count": 16,
+    "keywords": [
+      "inauguration",
+      "launch",
+      "chief guest",
+      "keynote",
+      "guest lecture",
+      "guest speaker"
+    ],
+    "layout": "A small spaced role label links the guest name to the portrait. The session title has its own rhythm.",
+    "logo_alignment": {
+      "center": 1,
+      "left": 1,
+      "right": 14
+    },
+    "title_ratio": 2.7,
+    "tones": {
+      "dark": 3,
+      "light": 13
+    }
+  },
+  "notice": {
+    "art": "A quiet background keeps administrative details easy to scan.",
+    "composition": {
+      "banded": 2,
+      "split": 1
+    },
+    "count": 3,
+    "keywords": [
+      "notice",
+      "registration",
+      "deadline"
+    ],
+    "layout": "The deadline and action are paired with clear visual priority.",
+    "logo_alignment": {
+      "left": 2,
+      "right": 1
+    },
+    "title_ratio": 3.5,
+    "tones": {
+      "light": 3
+    }
+  },
+  "sports": {
+    "art": "The direction of movement creates a natural reading path.",
+    "composition": {
+      "banded": 1,
+      "centred": 1,
+      "split": 4,
+      "stack": 1
+    },
+    "count": 7,
+    "keywords": [
+      "sports",
+      "marathon",
+      "race",
+      "tournament",
+      "athletics"
+    ],
+    "layout": "A strong action word carries the title while the date reads at a glance.",
+    "logo_alignment": {
+      "left": 2,
+      "right": 3
+    },
+    "title_ratio": 3.2,
+    "tones": {
+      "dark": 3,
+      "light": 3,
+      "mid": 1
+    }
+  },
+  "workshop/talk": {
+    "art": "A recognizable working component or instrument carries the topic in a single glance.",
+    "composition": {
+      "banded": 6,
+      "centred": 9,
+      "split": 10,
+      "stack": 1
+    },
+    "count": 26,
+    "keywords": [
+      "workshop",
+      "training",
+      "edge ai",
+      "seminar",
+      "faculty development",
+      "masterclass",
+      "lecture",
+      "expert talk"
+    ],
+    "layout": "The technical subject gets the strongest weight. Outcomes read as parallel short phrases.",
+    "logo_alignment": {
+      "center": 4,
+      "left": 6,
+      "right": 16
+    },
+    "title_ratio": 2.7,
+    "tones": {
+      "dark": 9,
+      "light": 16,
+      "mid": 1
+    }
+  }
+}

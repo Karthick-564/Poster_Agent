@@ -161,3 +161,206 @@ def test_disconnect_reuses_key_and_normalizes_image(monkeypatch, brief, tmp_path
     result, stats = planner.deepseek(brief, [photo])
     assert seen == ["TOKENHARBOR_API_KEY"] * 2
     assert result == raw and stats["network_retries"] == 1
+
+@pytest.mark.parametrize("creative", [False, True])
+def test_direct_yaml_generation(tmp_path, monkeypatch, brief, logo, creative):
+    import yaml
+    from poster_agent.freehand_v3 import direct
+    from poster_agent.freehand_v3.__main__ import main
+
+    (tmp_path / "brief.yaml").write_text(yaml.safe_dump(brief.model_dump(mode="json")))
+    out = tmp_path / "draft"
+    calls = []
+
+    class Planner:
+        def generate_json(self, instruction, user, **kwargs):
+            data = json.loads(user)
+            assert data["canvas"] == [1080, 1080]
+            calls.append(instruction)
+            if len(calls) == 1:
+                if creative:
+                    assert "exactly three" in instruction
+                    return dict(concepts=[dict(direction=x, prompt=x) for x in
+                                          ("pond", "sunlit campus", "library")],
+                                selected=1, reason="Fits the audience")
+                return {"prompt": "sunlit campus"}
+            assert "matte print colors" in instruction
+            assert "Independently choose" in instruction
+            assert "Optional styling" in instruction
+            assert "condensedBold" in instruction
+            assert "phone" not in instruction
+            assert Image.open(kwargs["images"][0]).size == (675, 675)
+            if creative:
+                assert "foreground_z" in instruction
+                assert data["art_palette"]["anchor"] == "#000000"
+                if len(calls) == 3:
+                    assert "placement" in data
+                    assert len(kwargs["images"]) == 1
+            return dict(base="#111111", subjects=[], opacity=100, logo=[30, 30, 300], lines=[
+                [key, 0, 30, 250 + i*80, 900, 40, "sans", "#FFFFFF", "left"]
+                for i, key in enumerate(data["fields"])
+            ])
+
+    def generate(prompt, seed, height, server, path):
+        assert prompt == "sunlit campus"
+        Image.new("RGB", (height, height)).save(path)
+
+    class Session:
+        def __init__(self, paths):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def command(self, *args, **kwargs):
+            pass
+
+        async def batch(self, steps):
+            self.has_text = any(step["id"] == "text.create" for step in steps)
+
+        async def export(self, path):
+            if path.suffix == ".png":
+                Image.new("RGB", (1080, 1080), "white" if self.has_text else "black").save(path)
+            else:
+                path.touch()
+
+    monkeypatch.setattr(direct, "with_deepseek", lambda submit: (submit(Planner()), {}))
+    monkeypatch.setattr(direct, "generate", generate)
+    monkeypatch.setattr(direct, "VectorCraftSession", Session)
+    main([str(tmp_path), str(out), "--direct", "--logo", str(logo),
+          "--deepseek", "--generate-at", "mock", *(["--creative"] if creative else [])])
+    assert len(calls) == (3 if creative else 2)
+    if creative:
+        assert json.loads((out / "selection.json").read_bytes())["selected"] == "first"
+        for name in ("first", "revision"):
+            assert (out / name / "poster.vectorcraft").exists()
+    assert (out / "poster.vectorcraft").exists()
+    assert all(row["contrast_p05"] == 21 for row in json.loads((out / "typography.json").read_bytes()))
+
+
+def test_direct_styled_layers_keep_copy_order(logo):
+    from argparse import Namespace
+    from poster_agent.freehand_v3.direct import commands
+
+    args = Namespace(logo=logo, logo_aspect=None, art=logo, photo=[logo], qr=None, subject=None)
+    pivot = [170, 100]
+    plan = dict(
+        base="#FFFFFF", opacity=0, logo=[10, 20, 100],
+        photos=[dict(source=1, box=[0, 400, 500, 200], radius=20)],
+        rectangles=[[40, 60, 260, 80, "#123456",
+                     dict(radius=40, z=40, angle=5, pivot=pivot, shadow=[0, 4, 5, 40, "#111111"])]],
+        lines=[
+            ["title", 1, 50, 70, 240, 48, "bold", "#FFFFFF", "center",
+             dict(z=41, tracking=150, angle=5, pivot=pivot)],
+            ["title", 0, 20, 155, 420, 60, "bold", "#102030", "left"],
+        ],
+    )
+    steps, rows = commands(args, (500, 600), {"title": "Team recruitment"}, plan)
+    assert [r["text"] for r in rows] == ["Team", "recruitment"]
+    assert [s["params"]["text"] for s in steps if s["id"] == "text.create"] == ["recruitment", "Team"]
+    assert [s["params"]["origin"] for s in steps if s["id"] == "object.rotate"] == [pivot, pivot]
+    assert any(s["id"] == "object.clippingMask.make" for s in steps)
+    assert any(s["id"] == "effect.apply" for s in steps)
+    assert any(s["params"].get("tracking") == 150 for s in steps)
+    plan["photos"][0]["source"] = 2
+    with pytest.raises(ValueError, match="photo source"):
+        commands(args, (500, 600), {"title": "Team recruitment"}, plan)
+
+
+def test_readability_uses_fitted_size_and_local_background(tmp_path):
+    from poster_agent.freehand_v3.typography import audit
+
+    base = Image.new("RGB", (720, 80), "white")
+    base.paste("#777777", (360, 0, 720, 80))
+    base.save(tmp_path / "background.png")
+    base.paste("black", (10, 10, 60, 30))
+    base.paste("#888888", (400, 10, 460, 30))
+    base.save(tmp_path / "poster.png")
+    rows = [
+        dict(field="small", size=16, requested=36, ink=[10, 10, 60, 30]),
+        dict(field="faint", size=32, requested=32, ink=[400, 10, 460, 30]),
+        dict(field="hidden", size=32, requested=32, ink=[200, 10, 300, 30]),
+    ]
+    plan = {"lines": [[None]*7+[color] for color in ("#000000", "#888888", "#FFFFFF")]}
+    report = audit(plan, rows, tmp_path / "background.png", tmp_path / "poster.png")
+    assert report[0]["phone_px"] == 8
+    assert report[0]["contrast_p05"] == 21
+    assert [r["issues"] for r in report] == [
+        ["too small"], ["low contrast"], ["no visible ink detected"]
+    ]
+
+
+@pytest.mark.parametrize("fields, expected", [
+    ({"event": "Faculty-development program", "body": "Applications"}, "workshop/talk"),
+    ({"title": "ONAM", "cta": "Registration deadline"}, "festival/wishes"),
+    ({"event": "INAUGURATION OF", "title": "QUORUM"}, "launch/inauguration"),
+    ({"title": "Trace"}, "event"),
+])
+def test_local_category(fields, expected):
+    from poster_agent.freehand_v3.knowledge import category
+    assert category({"fields": fields}) == expected
+
+
+def test_direct_local_knowledge(tmp_path, logo, capsys):
+    from poster_agent.freehand_v3.__main__ import main
+    from poster_agent.freehand_v3.direct import ART, LAYOUT
+    from poster_agent.freehand_v3.knowledge import guide
+    data = {"canvas": [1080, 1920], "fields": {"title": "Onam"}}
+    path = tmp_path / "brief.json"
+    path.write_text(json.dumps(data))
+    args = [str(path), str(tmp_path / "draft"), "--direct", "--logo", str(logo), "--contract"]
+    layout = LAYOUT.replace("ASSETS", "")
+    main(args)
+    assert capsys.readouterr().out == f"{ART} {layout} {json.dumps(data, indent=2)}\n"
+    main(args + ["--knowledge"])
+    art, plan = guide(data, ART, layout)
+    result = capsys.readouterr().out
+    assert result == f"{art} {plan} {json.dumps(data, indent=2)}\n"
+    assert result.count("festival/wishes") == 2
+    assert ".jpg" not in result and "workshop/talk" not in result
+
+
+def test_spatial_measurements():
+    from poster_agent.freehand_v3.spatial import measurements
+    rows = [dict(field="title", ink=[20, 20, 400, 120]),
+            dict(field="sub", ink=[20, 260, 400, 300]),
+            dict(field="body", ink=[20, 290, 400, 350])]
+    plan = dict(subjects=[[450, 400, 800, 600]], rectangles=[[20, 360, 500, 120, "#ffffff"]])
+    report = measurements(plan, rows, (1080, 1920))
+    assert report["review"] == ["rectangle 0 within 16px of or covering subject 0",
+                                "lines 1 and 2 overlap", "140px below title before next text group"]
+    assert measurements(dict(subjects=[]), rows[:1], (1080, 1920))["review"] == []
+
+
+def test_spatial_calls(tmp_path, logo, monkeypatch):
+    from poster_agent.freehand_v3 import direct
+    from poster_agent.freehand_v3.__main__ import main
+    from poster_agent.freehand_v3.spatial import FIRST, SECOND
+
+    brief = tmp_path / "brief.json"
+    brief.write_text(json.dumps(dict(canvas=[1080, 1920], fields={"title": "Example"})))
+    copy = tmp_path / "copy.json"
+    copy.write_text(json.dumps({"title": "Private copy"}))
+    calls = []
+
+    class StopBeforeRender(Exception):
+        pass
+
+    def submit(llm, instruction, data, images):
+        calls.append(instruction)
+        assert images == [logo]
+        if len(calls) == 2:
+            assert "Private copy" not in json.dumps(data)
+            assert len(data["placement"]["ink"]) == 1
+            raise StopBeforeRender
+        return dict(subjects=[], lines=[["title", 0, 0, 20, 900, 48, "sans", "#ffffff", "left"]]), {}
+
+    monkeypatch.setattr(direct, "with_deepseek", lambda fn: fn(None))
+    monkeypatch.setattr(direct, "visual_request", submit)
+    with pytest.raises(StopBeforeRender):
+        main([str(brief), str(tmp_path / "out"), "--logo", str(logo), "--direct",
+              "--spatial", "--copy", str(copy), "--deepseek", "--art", str(logo)])
+    assert calls[0].endswith(FIRST) and calls[1] == calls[0] + SECOND
