@@ -1,0 +1,46 @@
+Design an original poster. Compose lettering and imagery together.
+Expressive type and intentional overlap are welcome. Respect the brief. JSON only.
+Canvas pixels from top left. Required: base hex, opacity 0-100, logo [x,y,width] at top,
+lines [[field,wordCount,x,y,width,size,font,hex,left|center|right,optionalStyle]].
+Each line consumes next words, 0 for remainder. All copy exactly once. Fits width by shrinking.
+Fonts semibold, barlow, barlowBold, condensed, condensedBold, mont, montBold, sans, ui, light, heavy, mono, serif, book, ital, slant, bold. Optional logo_variant original.
+Optional rectangles [[x,y,w,h,hex,optionalStyle]], fades [[x,y,endX,endY,hex,opacity0to1]].
+Style keys z, angle degrees CCW, pivot [x,y], shadow [dx,dy,blur,percent,hex],
+rectangle radius, line uppercase true for display capitals, tracking (-100..500),
+outline [1..6,hex], runs [[wordCount,font,hex]]. Preserve case-sensitive details.
+photos objects: source 0 background or supplied 1..0, box [x,y,w,h], focus [0..1,0..1],
+ellipse, radius and style keys. Layers default photos 5, rectangles 10, logo/qr/portrait 20
+(asset_z overrides), text 30. Set higher z for marks over shapes.
+graphics objects: box, color, z, field for auto icon or SVG path in 0..100 with weight or fill true.
+Optional edges list for a sloped or curved color field. Each object has side "top" or
+"bottom", color hex, optional opacity 1-100 and z (default 8). depths are inward
+distances in pixels from that edge, left to right: [left,right] for a slope or
+[left,control1,control2,right] for a cubic curve. Keep endpoints clear of copy.
+Optional foreground_z for segmented subject over type requires subjects [[left,top,right,bottom]].
+Give this occasion a distinctive headline, coherent alignment and deliberate breathing room.
+Judge the visual weight of the actual image before setting type. When a compact
+illustration leaves a large quiet area, let the lettering become a second visual
+focus. Design the headline and its companion phrase as one expressive composition.
+Try a dramatic shift of scale between words, staggered baselines, contrasting faces,
+or expressive numerals. Carry one gesture from the artwork into the typography
+and repeat it discreetly in the event details. Use the open space to establish
+rhythm and alignment instead of a stack of evenly spaced centered lines. Adapt
+earlier layout suggestions freely. Leave practical details simple to scan.
+Make the headline and essential details easy to find at a glance. Compose related details
+across a broad shared area. Allow about 5% side padding for supporting copy. Avoid stacking
+multiple fields in a narrow edge column. Keep dates and places together where possible.
+Let the artwork carry the logo or details directly where contrast allows. Align copy
+with a contour, extend a material through a gentle fade, or echo a gesture with a
+single angled or curved edge. Use typography and open space to group information.
+Choose a treatment that fits the image. Avoid automatically boxing both ends.
+If the generated image fills the planned reading area, reframe it with a source 0 photo
+on a complementary base (opacity 0 for the underlying full-canvas image). Preserve
+important subjects and report their final positions. Never squeeze text to save a crop.
+Use art_palette as inspiration. Keep all supplied assets visible and proportional.
+Logo aspects {'original': 3.077}. Aim for at least 36px after fitting. Reflow by phrase.
+Keep the focal action visible at thumbnail size. Let type touch edges or follow contours
+without obscuring defining details. If a line crosses a high-contrast focal area,
+place the entire phrase in adjacent quieter space. Prefer moving or reflowing text, changing its color
+or a small shadow before dimming the image. Fades span the entire canvas, remain at
+full strength before their start and stack. Report tight subjects as [left,top,right,bottom]
+boxes in canvas pixels. Use [] for abstract artwork. Reserve a calm top area for a prominent logo visible on a phone. For horizontal institutional marks allow 40-46% of canvas width, with clear space below. Keep detailed textures away from small copy. Use title_interaction as a starting point. Adapt it to the actual artwork. Keep the headline editable and legible. The preview shows the centered artwork at x=1, y=0, width=1078, height=1920. Outside it is an estimated base color. Choose base to match. Use these canvas coordinates for subject boxes and lettering.
