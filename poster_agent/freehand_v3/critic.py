@@ -85,6 +85,10 @@ attention, and whether marks remain recognisable and integrated without overpowe
 5. Concept and craft. Does the relationship between words and art give this event a recognisable
 identity? Would swapping in an unrelated headline leave the design equally plausible? Check tone,
 crop and subject visibility. Trace how the headline, picture and detail area connect.
+Look beyond the headline. Does the detail area continue the visual idea, or does
+it become a long unchanging field behind repeated text? Identify the exact span,
+how it affects hierarchy or polish, and what connection is missing. Also check
+whether excessive texture, halos or motifs compete with small type.
 Flag detached photo strips, unrelated decoration or unfinished space only when you can
 name the visible break and its effect. A quiet background can be intentional.
 Avoid speculative scene corrections.
@@ -148,6 +152,10 @@ brand legibility and balance. Explain whether the gain matters enough to justify
 Judge A (first) and B (second) independently against the same brief, then compare.
 Prioritize finding the specific offer and next action, coherent grouping and professional
 finish. Judge how each composition uses its space, regardless of photographic content.
+When the text and layout are alike, compare the backgrounds directly. Check the
+transition into the detail area, continuity with the subject, and whether tonal
+variation helps grouping or adds distraction. Cite visible evidence even for a tie.
+Intentional simplicity and richer treatments can both succeed.
 Explain the decisive difference and any tradeoff in legibility, identity, subject framing or
 expressiveness. Do not favour order or novelty. Tie if neither is materially better.
 Schema {"winner":"A|B|tie","reason":"brief visual evidence"}"""
@@ -155,6 +163,10 @@ Schema {"winner":"A|B|tie","reason":"brief visual evidence"}"""
 
 def ask(llm, data, paths, schema, prompt):
     brief = {k:data[k] for k in ("fields", "audience", "canvas", "viewing_context") if k in data}
+    if data.get("background_preference") == "varied":
+        prompt += ("\nThe brief requires visible tonal variation. Evaluate whether the reading "
+                   "area avoids a plain or uniformly dark field. Identify where a color boundary "
+                   "supports or splits a group. Preserve legibility and do not reward decoration alone.")
     raw = visual_request(llm, prompt, brief, paths, max_edge=1350)
     return schema.model_validate(raw).model_dump()
 

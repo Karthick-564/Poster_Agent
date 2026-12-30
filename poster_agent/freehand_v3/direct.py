@@ -332,6 +332,8 @@ Preserve readable sizes. Line indices start at zero."""
     if args.balanced:
         from . import balanced
         data["copy_budget"] = balanced.copy_budget(data["fields"], data["canvas"])
+        if data["copy_budget"]["density"] == "dense":
+            data.setdefault("background_preference", "varied")
         art_instruction = balanced.art_brief(creative.FREE_ART)
         instruction = creative.free_layout("".join(a+", " for a in assets), args.variants, len(args.photo), FONTS)
         instruction = instruction.replace("Fits width by shrinking.", "Break long lines before fitting.")
@@ -438,13 +440,16 @@ Preserve readable sizes. Line indices start at zero."""
                 else:
                     images.append(first / "poster.png")
                     feedback["rendered"] = {key: json.loads((first / f"{key}.json").read_bytes())
-                                            for key in ("typography", "visibility", "assets", "logo")
+                                            for key in ("typography", "visibility", "assets", "logo", "background_review")
                                             if (first / f"{key}.json").exists()}
                     feedback["rendered"]["alternatives"] = balanced.alternatives(
                         first, plan, feedback["placement"]["ink"], results["first"][1])
                     save(first / "alternatives.json", feedback["rendered"]["alternatives"])
                     if preview:
                         SECOND += balanced.VISUAL_REVIEW
+                    SECOND += ("\nInspect quiet_vertical_ranges_pct on the rendered draft. Where a broad "
+                               "flat area disconnects the details, carry a tone or motif through it. "
+                               "Preserve intentional negative space and local contrast.")
                     if reviewer:
                         critique = critic.record(out, "critique", reviewer,
                             lambda: critic.review(reviewer, data, first/"poster.png", can_generate=bool(args.generate_at)))
@@ -589,6 +594,10 @@ async def render_candidate(args, data, fields, plan, out, paths, regions=None):
                          any(p.get("source") == 0 for p in plan.get("photos", []))):
         raise ValueError("A source image is required for subject boxes, cutouts and source 0 photos")
     placement = {"review": []}
+    if args.balanced and plan.get("reading_field") is not None:
+        from . import balanced
+        save(out / "requested_plan.json", plan)
+        plan = balanced.reading_field(plan, typeset(plan["lines"], fields, None, []), data["canvas"])
     save(out / "plan.json", plan)
     width, height = data["canvas"]
     args = copy(args)
@@ -650,6 +659,8 @@ async def render_candidate(args, data, fields, plan, out, paths, regions=None):
         await vc.export(out / "poster.png")
         await vc.export(out / "poster.vectorcraft")
     report = audit(plan, rows, out / "backdrop.png", out / "poster.png")
+    if args.balanced:
+        save(out / "background_review.json", balanced.background_review(out / "surface.png"))
     if adaptive or args.balanced:
         logo_report["phone"] = creative.phone_mark(out/"poster.png", out/"surface.png",
             args.variants[variant], plan["logo"], args.logo_aspect if variant == "original" else None)

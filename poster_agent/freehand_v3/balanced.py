@@ -34,10 +34,13 @@ def art_brief(original):
         "Each idea must still communicate the subject in a thumbnail with the words removed.",
         "The main message should be identifiable at a glance.").replace(
         "Each prompt describes one complete full-bleed", "Each generated image prompt describes one").replace(
-        '{"medium":"..."', '{"lead":"image|typography|information","artwork":"generate|none","medium":"..."'
+        '{"medium":"..."', '{"lead":"image|typography|information","artwork":"generate|none","background_plan":"...","medium":"..."'
     ) + """
 Choose a lead for each idea from image, typography or information. Use copy_budget
 as a scale estimate before reserving the mark, display type and group spacing.
+For each background_plan describe the tonal progression from the headline through
+the reading area to the footer, a subject-specific detail at the periphery, and
+where it fades to protect type. If solid, explain what creates depth instead.
 Describe the usable reading area and how groups share it in direction. For dense
 briefs explore an information-led option. In direction specify one visual cue from
 the subject, how it carries across image and reading areas, the accent's job and
@@ -49,6 +52,23 @@ or lettering concept instead of an image request. No photograph is required."""
 
 
 COMPOSE = """
+Return a short background_plan describing how the reading area connects to the
+hero and footer. Execute it in the drawing layers. On dark canvases avoid a single
+flat expanse behind multiple groups. Make the tonal transition visible at whole
+poster scale, not just when zoomed in. Give a margin or section a discernible
+second tone, or carry the subject's silhouette into a cropped motif. Fade the
+detail toward text. Avoid neon glow and near-identical low-opacity washes.
+For dense copy choose distinct tonal regions with a clear purpose. A useful
+pattern is a dark illustrated lead, a lighter reading field for related details
+and a return to the lead color for contact. Alternatively deepen the side margin
+across a whole section. Do not run decorative bands through unrelated paragraphs.
+Optional reading_field object {first,last,color,end,ink,accent,headings}.
+first and last are field keys bounding a single contiguous full-width group
+below the image. The renderer places a horizontal gradient from color to end
+between measured gaps at z 12, recolors body to ink and headings (list of
+field keys) to accent. Use hex colors with strong contrast at both ends.
+Keep the group clear of images and logos. Avoid extra panels behind it.
+Use this when the details would otherwise sit on one unbroken dark field.
 Plan one visual identity across the whole canvas. Carry a material, angle, line or
 color from the subject into the headline and details. For dense copy, shape the
 reading areas with a restrained tonal transition, margin motif, or color grouping.
@@ -59,7 +79,12 @@ opacity:1..100,z:0..19}. Default z 3 above full art, below photo layers at 5
 and edges at 8. Choose z accordingly. Gradient kind "gradient" requires end hex,
 axis "x" (left to right), "y" (down) or "diagonal". Linework kinds "waves",
 "grid","stripes","rays" take count 2..48, weight 1..16. Use low opacity for
-linework. For a unique watermark use a custom graphics path. Stay in canvas.
+linework. "radial" blends color to transparent or optional end hex. "rings" and
+"radial" take center [0..1,0..1] relative to box and radius 0..3 (default .75).
+"grain" adds fine texture at opacity 2–6. "watermark" draws a custom polyline with
+points [[x,y],...] in 0..100 box coordinates, weight 1..16. Use low opacity.
+All except linear gradient accept fade "left","right","top","bottom" or "edges"
+to become transparent at those boundaries. Stay in canvas.
 Choose the reading order from the brief and copy_budget. Preserve the measured
 body size by rebreaking phrases, widening spans or reducing the picture footprint.
 Let the audience see the specific offer, requirements and action in that order
@@ -241,6 +266,88 @@ stacked washes over the subject. Keep purposeful edge overlaps and report the sa
 subjects for unchanged artwork. Return the original plan if it already works."""
 
 
+def reading_field(plan, rows, canvas):
+    """Resolve one continuous reading area after fitting, without moving the copy."""
+    from copy import deepcopy
+    from .typography import luminance
+    spec = plan.get("reading_field")
+    if spec is None:
+        return plan
+    if not isinstance(spec, dict) or not rows or not isinstance(spec.get("headings", []), list):
+        raise ValueError("Expected reading_field and measured text")
+    w, h = canvas
+    keys = [r["field"] for r in rows]
+    first = keys.index(spec["first"])
+    last = len(keys)-1-keys[::-1].index(spec["last"])
+    if last < first:
+        raise ValueError("Reversed reading field")
+    group = rows[first:last+1]
+    if any(key in keys[:first]+keys[last+1:] for key in keys[first:last+1]):
+        raise ValueError("Reading field splits a text group")
+    top = min(r["ink"][1] for r in group)
+    bottom = max(r["ink"][3] for r in group)
+    before, after = [], []
+    obstacles = [r["ink"] for r in rows[:first]+rows[last+1:]] + list(plan.get("subjects", []))
+    for name in ("qr", "portrait"):
+        if name in plan:
+            x, y, side = plan[name]
+            obstacles.append([x, y, x+side, y+side])
+    for _, a, _, b in obstacles:
+        if b <= top:
+            before.append(b)
+        elif a >= bottom:
+            after.append(a)
+        else:
+            raise ValueError("Reading field would cross another group or the subject")
+    y = round((max(before)+top)/2) if before else 0
+    end = round((min(after)+bottom)/2) if after else h
+    if min(top-y,end-bottom) < max(1,w*.005):
+        raise ValueError("Insufficient space at reading field boundary")
+    result = deepcopy(plan)
+    result.pop("reading_field")
+    result.setdefault("surfaces", []).insert(0, dict(kind="gradient", axis="x", z=12,
+        box=[0,y,w,end-y], color=spec["color"], end=spec["end"]))
+    headings = set(spec.get("headings", []))
+    if not headings.issubset(keys[first:last+1]):
+        raise ValueError("Heading outside reading field")
+    # Check intermediate tones too, including gradients between different hues.
+    colors = np.linspace(ImageColor.getrgb(spec["color"]), ImageColor.getrgb(spec["end"]), 33)
+    tones = np.array([float(luminance(c)) for c in colors])
+
+    def readable(color):
+        luma = float(luminance(ImageColor.getrgb(color)))
+        return ((np.maximum(tones,luma)+.05)/(np.minimum(tones,luma)+.05)).min() >= 4.5
+
+    for line in result["lines"][first:last+1]:
+        ink = spec["accent"] if line[0] in headings else spec["ink"]
+        if not readable(ink):
+            raise ValueError("Insufficient reading field contrast for " + line[0])
+        line[7] = ink
+        if len(line) == 10 and line[9].get("runs"):
+            line[9]["runs"] = [[n,font,color if readable(color) else ink]
+                               for n,font,color in line[9]["runs"]]
+    return result
+
+
+def background_review(path):
+    """Measure large quiet bands on the text-free render. Advisory only."""
+    with Image.open(path) as image:
+        rgb = np.asarray(image.convert("RGB").resize((48,60)), dtype=float)
+    quiet = []
+    for i, band in enumerate(np.split(rgb, 6)):
+        spread = np.ptp(np.percentile(band, [5,95], axis=(0,1)), axis=0)
+        if spread.max() <= 8:
+            quiet.append(i)
+    runs = []
+    for i in quiet:
+        if runs and runs[-1][1] == i:
+            runs[-1][1] += 1
+        else:
+            runs.append([i,i+1])
+    return {"quiet_vertical_ranges_pct": [[round(a*100/6),round(b*100/6)]
+                                          for a,b in runs if b-a >= 2]}
+
+
 def framing(plan):
     """Source-0 placement in canvas space, including explicitly layered crops."""
     return [p for p in plan.get("photos", []) if p.get("source") == 0]
@@ -358,7 +465,9 @@ def asset_issues(args, plan, canvas, ink=()):
                 if x-pad < right and x+a+pad > left and y-pad < bottom and y+b+pad > top:
                     issues.append(f"Leave {pad}px between {name} and line {index}")
         for surface in plan.get("surfaces", []):
-            if (surface["kind"] != "gradient" or surface.get("opacity", 100) < 100
+            opaque = surface["kind"] == "gradient" or (
+                surface["kind"] == "radial" and surface.get("end") and not surface.get("fade"))
+            if (not opaque or surface.get("opacity", 100) < 100
                     or surface.get("z", 3) <= layer):
                 continue
             u, v, c, d = surface["box"]

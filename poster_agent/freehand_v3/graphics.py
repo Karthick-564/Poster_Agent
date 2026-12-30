@@ -1,6 +1,8 @@
 ﻿"""Local SVG assets for the direct renderer."""
 import math
 import re
+import numpy as np
+from PIL import Image, ImageColor, ImageDraw
 from pathlib import Path
 from typing import Literal
 
@@ -15,7 +17,11 @@ class Surface(BaseModel):
     """A local gradient or a group of parallel strokes in one canvas region."""
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     box: tuple[float, float, float, float]
-    kind: Literal["gradient", "waves", "rays", "grid", "stripes"]
+    kind: Literal["gradient", "waves", "rays", "grid", "stripes", "radial", "grain", "rings", "watermark"]
+    fade: Literal["left", "right", "top", "bottom", "edges"] | None = None
+    center: tuple[float, float] = (.5, .5)
+    radius: float = Field(default=.75, gt=0, le=3)
+    points: list[tuple[float, float]] = Field(default_factory=list, max_length=128)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
     end: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     axis: Literal["x", "y", "diagonal"] = "y"
@@ -23,6 +29,68 @@ class Surface(BaseModel):
     count: int = Field(default=10, ge=2, le=48)
     weight: float = Field(default=2, gt=0, le=16)
     z: int = Field(default=3, ge=0, le=19)
+
+    def raster(self, target):
+        """Generate a bounded transparent layer. Coordinates are local to the box."""
+        _, _, w, h = self.box
+        scale = min(1, 2400/max(w,h))
+        w, h = max(1, round(w*scale)), max(1, round(h*scale))
+        x = (np.arange(w, dtype=np.float32)[None, :] + .5)/w
+        y = (np.arange(h, dtype=np.float32)[:, None] + .5)/h
+        cx, cy = self.center
+        if not all(0 <= v <= 1 for v in self.center):
+            raise ValueError("Surface center must be within 0..1")
+        ink = ImageColor.getrgb(self.color)
+        layer = Image.new("RGB", (w,h), ink)
+        if self.kind == "radial":
+            distance = np.hypot(x-cx,y-cy)/self.radius
+            t = np.clip(distance, 0, 1)
+            alpha = 1-t*t*(3-2*t)
+            if self.end:
+                layer = Image.composite(layer, Image.new("RGB", (w,h), self.end),
+                                        Image.fromarray((255*alpha).astype("uint8")))
+                alpha = np.ones_like(t)
+        elif self.kind == "grain":
+            alpha = np.random.default_rng(0).random((h,w), dtype=np.float32)**3
+        else:
+            mask = Image.new("L", (w,h))
+            draw = ImageDraw.Draw(mask)
+            width = max(1, round(self.weight*scale))
+            if self.kind == "watermark":
+                if len(self.points)<2 or any(not 0<=v<=100 for p in self.points for v in p):
+                    raise ValueError("Watermark needs 2–128 points in 0..100")
+                draw.line([(a*w/100,b*h/100) for a,b in self.points], 255, width, joint="curve")
+            elif self.kind == "rings":
+                for i in range(1,self.count+1):
+                    r = self.radius*max(w,h)*i/self.count
+                    draw.ellipse((cx*w-r,cy*h-r,cx*w+r,cy*h+r), outline=255, width=width)
+            else:
+                for i in range(self.count):
+                    t = i/(self.count-1)
+                    if self.kind == "waves":
+                        u = np.linspace(0,1,100)
+                        a = 3*u*(1-u)
+                        draw.line(list(zip(w*(u**3+a*(.4+.2*u)),h*(.15+.7*t+.45*a*(2*u-1)))),255,width)
+                    elif self.kind == "rays":
+                        draw.line((w*t,0,0,h,w,h*t),255,width)
+                    elif self.kind == "grid":
+                        draw.line((w*t,0,w*t,h),255,width)
+                        draw.line((0,h*t,w,h*t),255,width)
+                    elif self.axis == "diagonal":
+                        draw.line((0,h*t,w*t,0),255,width)
+                        draw.line((w*t,h,w,h*t),255,width)
+                    elif self.axis == "x":
+                        draw.line((w*t,0,w*t,h),255,width)
+                    else:
+                        draw.line((0,h*t,w,h*t),255,width)
+            alpha = np.asarray(mask,dtype=np.float32)/255
+        if self.fade:
+            if self.fade == "edges":
+                alpha *= np.minimum(1, 5*np.minimum(np.minimum(x,1-x),np.minimum(y,1-y)))
+            else:
+                alpha *= {"left":x,"right":1-x,"top":y,"bottom":1-y}[self.fade]
+        layer.putalpha(Image.fromarray((alpha*255).astype("uint8")))
+        layer.save(target)
 
     def strokes(self):
         _, _, w, h = self.box
@@ -54,9 +122,16 @@ def prepare_surfaces(plan, canvas, out):
         if min(x, y) < 0 or min(w, h) <= 0 or x+w > canvas[0] or y+h > canvas[1]:
             raise ValueError("Surface must fit the canvas")
         if s.kind == "gradient":
+            if s.fade:
+                raise ValueError("Use radial or linework for a masked surface")
             if not s.end:
                 raise ValueError("Gradient requires an end color")
             layers.append((s, None))
+            continue
+        if s.fade or s.kind in {"radial","grain","rings","watermark"}:
+            target = out / f"surface_{i}.png"
+            s.raster(target)
+            layers.append((s, target))
             continue
         target = out / f"surface_{i}.svg"
         target.write_text(

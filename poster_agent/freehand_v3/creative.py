@@ -257,6 +257,7 @@ def phone_mark(poster, surface, mark, position, aspect=None):
 
 
 class PosterIdea(Concept):
+    background_plan: str | None = Field(default=None, max_length=1200)
     lead: Literal["image", "typography", "information"] | None = None
     artwork: Literal["generate", "none"] = "generate"
     medium: str = Field(min_length=1)
@@ -278,6 +279,8 @@ class ArtSelection(Exploration):
     def handoff(self):
         item = self.concepts[self.selected]
         extra = {"lead": item.lead, "artwork": item.artwork} if item.lead else {}
+        if item.background_plan:
+            extra["background_plan"] = item.background_plan
         return dict(**extra, design_concept=item.direction, visual_idea=item.idea,
                     medium=item.medium, title_interaction=item.title_interaction)
 

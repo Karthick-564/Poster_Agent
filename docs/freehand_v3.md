@@ -535,3 +535,54 @@ VectorCraft fills with x, y or diagonal direction. Linework uses local SVG
 assets with 2–48 strokes per family and weight above 0 through 16. Available
 patterns are waves, grid, stripes and rays. Keep the generated SVG files with
 the editable project. Older plans without surfaces need no migration.
+
+### Tonal variation and background review
+
+Balanced art direction can pass a background_plan to composition. Describe
+how the tone changes across the canvas, the visual cue that connects regions
+and which areas should remain quiet. Solid space is still a valid choice.
+
+Additional surface kinds use the same box, opacity and z order as above.
+
+- radial blends color to transparency or an optional end color. The center
+  is a pair of fractions within the box, default [0.5,0.5]. Radius is greater
+  than 0 and at most 3, in fractions of the box dimensions.
+- rings draws concentric circles with radius relative to the longer dimension.
+- grain adds deterministic fine texture. Use a low opacity.
+- watermark draws an open polyline from 2 to 128 points in a 0..100 coordinate
+  space. Repeat the first point to close it.
+
+The optional fade value left, right, top, bottom or edges makes a treatment
+transparent toward that boundary. Linear gradients use native fills and do
+not accept fade. Masked and procedural treatments are local transparent PNG
+layers capped at 2400 pixels on the longer side. Keep them with the project.
+
+background_review.json records contiguous low-variation bands as vertical
+percentages. The check examines the rendered surface without type or logo.
+Two or more adjacent sixths with a 5th-to-95th percentile spread of at most
+eight levels per RGB channel trigger an advisory. It does not score aesthetics,
+force decoration or override contrast, reading space or subject protection.
+
+### Section-aware backgrounds
+
+In the handmade KSI recruitment poster, color separates the role from the
+qualifications and the inquiry strip. International Summer Schools assigns
+different tones to different columns. Future Forum moves its stronger shift
+to the margin, and the MUN poster curves a section boundary around its emblem.
+Use the transition to explain a grouping. Avoid placing a change through
+unrelated paragraphs. See [common region](https://www.nngroup.com/articles/common-region/)
+and [text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum).
+
+Dense Balanced briefs default to background_preference set to varied. A
+reading_field can span one uninterrupted group across the canvas. Example
+
+```json
+{"reading_field":{"first":"qualification","last":"leadership","headings":["qualification","profile","benefits"],"color":"#FFF4E6","end":"#F1DECA","ink":"#101D2E","accent":"#883B17"}}
+```
+
+The renderer fits text first and puts boundaries halfway into available
+gaps. Use this below the logo and outside the subject. It samples 33 tones
+across the gradient with a 4.5 contrast threshold. Inline accents that fail
+inherit the section ink. Rendered checks still apply. Reuse requested_plan.json
+to recalculate boundaries after changing copy. The resolved plan.json freezes
+the gradient geometry for replay.

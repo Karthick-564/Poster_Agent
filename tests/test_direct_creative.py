@@ -556,3 +556,73 @@ def test_gradient_and_motif_in_production_render(tmp_path):
         assert rgb.getpixel((480,260))[2] > 200
         assert 120 < rgb.getpixel((300,425))[0] < 190
         assert rgb.getpixel((350,425)) == (255,255,255)
+
+
+def test_depth_layers_and_background_audit(tmp_path):
+    from poster_agent.freehand_v3 import balanced, graphics
+    import numpy as np
+    def tile(kind, **options):
+        spec = dict(kind=kind, box=[0,0,120,120], color="#FFCC44", **options)
+        [(_,path)] = graphics.prepare_surfaces(dict(surfaces=[spec]), (120,120), tmp_path)
+        with Image.open(path) as img:
+            return np.array(img.getchannel("A"))
+    alpha = tile("radial", radius=.45)
+    assert alpha[60,60] > 250 and alpha[5,5] == 0
+    assert np.array_equal(tile("grain"),tile("grain"))
+    assert tile("grain").std() > 1
+    for kind in ["rings","grid","waves","stripes","rays","watermark"]:
+        extra = {"points":[[0,50],[100,50]]} if kind=="watermark" else {}
+        mask = tile(kind,fade="left",**extra)
+        assert mask[:,:5].max() <= 11 and mask[:,60:].max() > 100
+    with pytest.raises(ValueError):
+        tile("watermark",points=[[0,0],[101,5]])
+    with pytest.raises(ValueError):
+        tile("radial",center=[1.5,.5])
+    path = tmp_path/"bg.png"
+    Image.new("RGB",(120,120),"navy").save(path)
+    assert balanced.background_review(path)["quiet_vertical_ranges_pct"] == [[0,100]]
+    Image.fromarray(np.tile(np.arange(120,dtype=np.uint8),(120,1))).save(path)
+    assert not balanced.background_review(path)["quiet_vertical_ranges_pct"]
+
+
+def test_art_director_hands_off_background_plan():
+    ideas = [dict(medium="print",idea=str(i),direction="stack",prompt=str(i),
+                  title_interaction="large", background_plan="fade at margin "+str(i)) for i in range(3)]
+    choice = creative.ArtSelection(concepts=ideas,selected=1,reason="test")
+    assert choice.handoff()["background_plan"] == "fade at margin 1"
+
+
+@pytest.mark.slow
+def test_masked_radial_vectorcraft(tmp_path):
+    _contrast_mark(tmp_path/"logo.png")
+    plan = dict(base="#FFFFFF",opacity=0,subjects=[],logo=[30,20,230],
+                lines=[["title",0,30,95,500,46,"ui","#111111","left"]],
+                surfaces=[dict(kind="radial",box=[100,200,400,400],radius=.4,
+                               color="#102030",opacity=80)])
+    for name, data in [("brief",dict(canvas=[600,600],fields={"title":"Open"})),("plan",plan)]:
+        (tmp_path/f"{name}.json").write_text(json.dumps(data))
+    out = tmp_path/"out"
+    main([str(tmp_path/"brief.json"),str(out),"--direct","--balanced","--logo",str(tmp_path/"logo.png"),
+          "--no-art","--plan",str(tmp_path/"plan.json")])
+    with Image.open(out/"poster.png") as im:
+        assert 45 < im.getpixel((300,400))[0] < 100
+        assert im.getpixel((120,220))[0] > 250
+
+
+def test_reading_field_anchors_and_contrast():
+    from poster_agent.freehand_v3.balanced import reading_field
+    keys = ["title","role","details","contact"]
+    rows = [dict(field=k,ink=[10,i*100+20,200,i*100+60]) for i,k in enumerate(keys)]
+    spec = dict(first="role",last="details",color="#fff4e6",end="#f1deca",
+                headings=["role"],ink="#101D2E",accent="#883b17")
+    plan = dict(reading_field=spec, lines=[[k,0,10,20,200,30,"ui","#ffffff","left"] for k in keys])
+    plan["lines"][2].append(dict(runs=[[1,"ui","#ffffff"],[1,"ui","#185441"]]))
+    result = reading_field(plan,rows,[400,400])
+    assert result["surfaces"][0]["box"] == [0,90,400,200]
+    assert [a[7] for a in result["lines"]] == ["#ffffff","#883b17","#101D2E","#ffffff"]
+    assert [a[2] for a in result["lines"][2][9]["runs"]] == ["#101D2E","#185441"]
+    assert "surfaces" not in plan and "reading_field" not in result
+    with pytest.raises(ValueError,match="subject"):
+        reading_field(dict(plan,subjects=[[20,140,200,220]]),rows,[400,400])
+    with pytest.raises(ValueError,match="contrast"):
+        reading_field(dict(plan,reading_field=dict(spec,end="#101D2E")),rows,[400,400])
