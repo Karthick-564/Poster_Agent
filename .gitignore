@@ -9,6 +9,7 @@
 !/.gitignore
 !/.env.example
 !/README.md
+!/HANDOFF.md
 !/pyproject.toml
 !/requirements.txt
 !/run_poster.py
