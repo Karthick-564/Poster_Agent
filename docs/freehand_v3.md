@@ -315,7 +315,23 @@ The guide and brand files stay local. In creative mode with `--logo brands/kct/l
 the original horizontal choice uses the higher fifth-percentile contrast over the
 mark at its planned position. Both variants must be present. Contrast below 4.5
 for both, an explicit aspect override or `--keep-logo` preserves the supplied artwork.
-Compact and custom marks retain their original files. Inspect logo.json for the scores.
+Balanced also recognizes the local KCT `quadrangle.png`. An explicit variant list,
+aspect override or `--keep-logo` disables automatic substitution. Other institutions
+keep their own assets. Inspect `logo.json` for the supplied file, chosen tone,
+placement and phone-size check.
+
+The archive's manual labels identify 179 wide marks across 205 handmade posters
+from multiple institutions. Among the 18 KCT examples, the compact marks on the
+two reunions and Engineers Day occupy roughly 28-33% of poster width, centred in
+deliberate space. Creative Weaves uses a white horizontal mark about 56% wide.
+Electrical and PCB events share their header with partners. These observations
+inform placement without defining brand specifications.
+
+For a small square KCT input, try a transparent signature at 56%, 48% and 40%
+width, preserving alignment and excluding text, subjects and partner photos.
+Respect a planned horizontal width before trying smaller sizes. If no candidate
+fits, retain the supplied square and report an undersized standalone tile below
+20% width for recomposition. Use `--keep-logo` when the original square is required.
 
 ### Typography and composition plan for creative mode
 
@@ -420,7 +436,7 @@ The revision request receives the artwork first and the rendered draft second, b
 
 ### Logo visibility
 
-Direct creative modes with the standard KCT horizontal logo target at least 40% of canvas width. Transparent versions need a 7:1 fifth-percentile source contrast over the mark. If neither tone passes, the original opaque logo provides a fallback where the taller artwork fits. The planner can reserve more space. Use --keep-logo to disable automatic substitution.
+Direct creative modes with the standard KCT horizontal logo target at least 40% of canvas width. Transparent versions prefer 7:1 fifth-percentile source contrast and accept 4.5:1. If neither tone passes, the original opaque logo provides a fallback where the taller artwork fits. The planner can reserve more space. Use --keep-logo to disable automatic substitution.
 
 Balanced mode also audits supplied primary logos in the rendered poster at 360 pixels wide. The phone section of logo.json reports size and estimated high-contrast stroke coverage. A failure counts as an asset issue during draft selection and blocks a successful Balanced exit if unresolved. The check is a heuristic for legibility, particularly for multicolour marks. It does not verify individual letters or secondary sponsor photos.
 
@@ -532,7 +548,7 @@ can be placed with z from 0 to 19 (default 3) and opacity from 1 to 100 percent
 (default 100). A full canvas image sits beneath surfaces. The default photo
 layer is 5 and edges are 8. Match z to the actual stack. Gradients are native
 VectorCraft fills with x, y or diagonal direction. Linework uses local SVG
-assets with 2–48 strokes per family and weight above 0 through 16. Available
+assets with 2-48 strokes per family and weight above 0 through 16. Available
 patterns are waves, grid, stripes and rays. Keep the generated SVG files with
 the editable project. Older plans without surfaces need no migration.
 
@@ -586,3 +602,104 @@ across the gradient with a 4.5 contrast threshold. Inline accents that fail
 inherit the section ink. Rendered checks still apply. Reuse requested_plan.json
 to recalculate boundaries after changing copy. The resolved plan.json freezes
 the gradient geometry for replay.
+
+## Experimental background designer
+
+Run after balanced selection in a fresh output directory. The live command
+sends two rendered previews and measured line copy to the configured TokenHarbor
+planner. For offline replay append --response path/to/proposal.json.
+
+    python -m poster_agent.freehand_v3.background_designer RUN NEW_DIRECTORY
+
+The art director owns the concept and source image. The composition planner
+owns type, copy, branding, subject placement and base colours. This optional
+agent sees only render previews, text measurements and subject geometry.
+It can supply up to eight transparent decorative layers or abstain. Existing
+plans are frozen. The renderer protects foreground differences and declared
+subjects, limits opacity and compares the typography audit. Undeclared
+photographic content may still be covered. The PNG overlay and proposal are
+separate from the original VectorCraft file. Treat errors as failed trials.
+The reviewer compares the result with the original for cohesion, clutter and
+legibility. Promotion is manual. The normal generation path is unchanged.
+
+[PosterLayout, CVPR 2023](https://openaccess.thecvf.com/content/CVPR2023/papers/Hsu_PosterLayout_A_New_Benchmark_and_Approach_for_Content-Aware_Visual-Textual_Presentation_CVPR_2023_paper.pdf)
+motivates evaluating relationships between imagery, text, logos and underlays.
+A separate agent is an experimental design choice. Compare matched pairs
+across briefs before adopting it.
+
+### Typography specialist
+
+Run after the background pass on a balanced single-art poster. Supply the
+original brief and exact rendered logo variant. Use a fresh output directory.
+
+    python -m poster_agent.freehand_v3.typography_designer RUN BACKGROUND BRIEF LOGO OUTPUT
+
+With --response FILE this replays a saved typography proposal offline.
+Otherwise it sends the decorated preview and line measurements including
+printable copy to the configured TokenHarbor planner. The specialist owns
+size, font, tracking, ink and small vertical adjustments. Copy, horizontal
+slots and line breaks remain fixed. The production renderer rebuilds the
+type and checks backdrop identity and new typography warnings before the
+same decorative proposal is masked against the new ink. Compare OUTPUT/poster.png
+with both originals. Inspect spacing visually before adopting the candidate.
+The typeset subfolder contains the editable composition without decoration.
+
+## Two-stage background design
+
+Add `--background-design` to a fresh `--direct --balanced --deepseek --visual-review --critic`
+run. Choose `--generate-at URL`, `--art PATH` or `--no-art`. Saved start plans
+are incompatible. This feature is off by default. Live use sends the brief,
+available source previews and reviewed draft to the configured providers.
+
+1. The art director chooses the concept for generation. One extra planner
+   request creates the visual identity, reading space and optional graphic
+   layers. For generation it also refines the unlettered prompt before ComfyUI.
+   Supplied art and graphics-only mode do not require ComfyUI.
+2. The composition planner sees the painted canvas. It owns typography,
+   positioning, logo and copy. Inspect the inputs in `background_design/`.
+3. The reviewer can flag background continuity separately from imagery.
+   Only medium or high background findings on minor or major repairs trigger
+   one additional request after a renderable revision. Acceptance, regeneration,
+   missing critiques and unrelated findings skip that request.
+4. The late pass sees the revision and can abstain. The renderer masks existing
+   ink and protected regions, renders the layer in VectorCraft and checks the
+   scores before comparing against the first draft. A failed late request keeps
+   the normal revision. See `background_status.json` for the repair outcome
+   and `selection.json` for the winning draft. A saved plan alone does not
+   include the separate late overlay. Keep the output folder for replay.
+
+### Designing the mark and photograph together
+
+Before composition, the background designer can use opaque colour fields to
+shape the photo boundary. A polygon can use `curve: [20, 0, 80, 50]` instead
+of points. These are cubic Bezier y percentages from left to right with
+equally spaced x controls. Set `fill_side` to `top` or `bottom`. The early
+canvas supports 1-100% opacity. Late repairs retain the lower opacity limits.
+
+Adaptive KCT placement checks the closest legal top margin before searching
+other offsets. A clear transparent variant scoring at least 7 is preferred.
+If none qualifies, a clear variant scoring at least 4.5 can precede the
+opaque fallback. Explicitly retained artwork is unaffected.
+## Concept and artwork review
+
+With `--background-design --generate-at URL`, the director states the audience
+and outcome before pitching three different interpretations. The configured
+critic sees the brief and proposals without the director's ranking. It may
+reject all three once. The designer receives every option and can change the
+selection. The critic sees the actual designed canvas before composition.
+Live review shares these inputs with the configured critic provider.
+
+Inspect `background_design/attempt_0/` for the pitch, independent choice,
+designer response, source artwork and inspection. A failed inspection permits
+one fresh attempt. A high-severity concept failure at poster review triggers
+the same process under `replacement_design/` using the original brief and
+repair outcomes. Fixed artwork permits recomposition only. Each design attempt
+adds a concept judgment and canvas inspection. Rejection can increase latency
+and provider usage.
+
+The local check scans overlapping windows spanning two thirds of the width
+and one third of the height on a 48 by 60 preview. A low 90th percentile
+brightness and narrow central RGB range flag a broad flat dark area. This
+heuristic may reject intentional dark negative space. The final selection
+checks the text-free surface including planner overlays. In background design
+mode, if no acceptable draft remains, inspect the saved drafts and diagnostics.

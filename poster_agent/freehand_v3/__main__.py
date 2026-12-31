@@ -39,6 +39,8 @@ def main(argv=None):
     parser.add_argument("--repairs", type=int, choices=range(4), default=0)
     parser.add_argument("--readable", action="store_true", help="Exit with an error if the direct draft fails the 360px readability audit")
     parser.add_argument("--keep-logo", action="store_true", help="Keep supplied KCT artwork unchanged")
+    parser.add_argument("--background-design", action="store_true",
+                        help="Design artwork before composition and refine on reviewer request")
     parser.add_argument("--balanced", action="store_true", help="Compose freely with readability and asset checks")
     parser.add_argument("--visual-review", action="store_true",
                         help="Send the rendered draft including logos, photos and copy to the Balanced revision model")
@@ -55,6 +57,8 @@ def main(argv=None):
     parser.add_argument("--portrait-crop", nargs=3, type=int, metavar=("CX", "CY", "DIAMETER"))
     parser.add_argument("--logo-aspect", type=float)
     args = parser.parse_args(argv)
+    if args.background_design and (not args.critic or args.start_plan):
+        parser.error("--background-design requires --critic and fresh composition")
     if args.no_art and not (args.direct and args.balanced):
         parser.error("--no-art requires --direct --balanced")
     if args.critic and not args.visual_review:

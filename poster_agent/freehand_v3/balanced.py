@@ -344,7 +344,17 @@ def background_review(path):
             runs[-1][1] += 1
         else:
             runs.append([i,i+1])
-    return {"quiet_vertical_ranges_pct": [[round(a*100/6),round(b*100/6)]
+    # Examine overlapping reading regions. Ignore isolated edges and fine grain.
+    flat = []
+    for y in range(0, 41, 5):
+        for x in (0, 8, 16):
+            patch = rgb[y:y+20, x:x+32]
+            light = patch @ [0.2126, 0.7152, 0.0722]
+            spread = np.ptp(np.percentile(patch,[8,92],axis=(0,1)),axis=0)
+            if np.percentile(light, 90) < 82 and spread.max() < 31:
+                flat.append([round(x*100/48),round(y*100/60),67,33])
+    return {"flat_dark":bool(flat), "dark_regions_pct":flat,
+            "quiet_vertical_ranges_pct": [[round(a*100/6),round(b*100/6)]
                                           for a,b in runs if b-a >= 2]}
 
 

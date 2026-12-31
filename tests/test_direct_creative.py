@@ -322,6 +322,46 @@ def test_prominent_logo_expands_only_when_clear(tmp_path):
     assert box == plan["logo"]
 
 
+@pytest.fixture
+def kct_marks(tmp_path, monkeypatch):
+    monkeypatch.setattr(creative, "KCT", tmp_path)
+    Image.new("RGB", (100, 100), "navy").save(tmp_path/"quadrangle.png")
+    for tone in ("navy", "white"):
+        Image.new("RGBA", (400, 100), tone).save(tmp_path/f"horizontal_{tone}.png")
+    return tmp_path/"quadrangle.png"
+
+
+def test_square_signature_contract(kct_marks, tmp_path, capsys):
+    brief = tmp_path/"brief.json"
+    brief.write_text(json.dumps(dict(canvas=[1080,1920], fields={"title":"Test"})))
+    run = [str(brief), str(tmp_path/"out"), "--direct", "--balanced", "--contract", "--logo"]
+    main(run + [str(kct_marks)])
+    prompt = capsys.readouterr().out
+    assert "Logo aspects {'original': 4.0}" in prompt and "transparent KCT" in prompt
+    other = tmp_path/"other"/"quadrangle.png"
+    other.parent.mkdir()
+    other.write_bytes(kct_marks.read_bytes())
+    for flags in ([str(kct_marks), "--keep-logo"], [str(other)],
+                  [str(kct_marks), "--logo-variant", "partner", str(other)]):
+        main(run + flags)
+        prompt = capsys.readouterr().out
+        assert "Logo aspects {'original': 1.0" in prompt and "transparent KCT" not in prompt
+
+
+@pytest.mark.parametrize("field,tone", [("white","navy"), ("black","white")])
+def test_square_signature_uses_clear_header(kct_marks, tmp_path, field, tone):
+    path = tmp_path/"surface.png"
+    Image.new("RGB", (1080,1920), field).save(path)
+    plan = {"logo":[459,36,162]}
+    choice, _, box = creative.from_square(path, plan, [{"ink":[360,245,720,279]}], (1080,1920))
+    assert choice == tone and box == [238,38,605]
+    # Full-width adjacent content must force a narrower signature.
+    choice, _, box = creative.from_square(path, plan, [{"ink":[0,155,1080,300]}], (1080,1920))
+    assert choice == tone and box[2] == 432
+    plan["subjects"] = [[0,0,1080,350]]
+    assert creative.from_square(path, plan, [], (1080,1920)) == (None, {}, plan["logo"])
+
+
 def test_balanced_detects_cramped_details_and_preserves_tables():
     from poster_agent.freehand_v3.balanced import reading_space, score
     plan = {"lines": [[name] for name in ("title", "date", "time", "venue", "contact")]}
@@ -626,3 +666,12 @@ def test_reading_field_anchors_and_contrast():
         reading_field(dict(plan,subjects=[[20,140,200,220]]),rows,[400,400])
     with pytest.raises(ValueError,match="contrast"):
         reading_field(dict(plan,reading_field=dict(spec,end="#101D2E")),rows,[400,400])
+
+
+def test_near_edge_logo_finds_clear_strip_before_photo(tmp_path):
+    surface = tmp_path/"strip.png"
+    Image.new("RGB", (1080,1920), "#F2F3EF").save(surface)
+    plan = {"logo":[325,6,430], "subjects":[[0,165,1080,920]]}
+    tone, scores, pos = creative.locate_mark(surface, plan, [], (1080,1920), prominent=True)
+    assert tone == "navy" and scores[tone] >= 7
+    assert pos == [324,16,432]

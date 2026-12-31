@@ -250,6 +250,8 @@ def commands(args, canvas, fields, plan, *, include_text=True, art_only=False):
     rows = typeset(plan["lines"], fields, add, layers) if include_text else []
     for _, draw in sorted(layers, key=lambda layer: layer[0]):
         draw()
+    if getattr(args, "design_overlay", None) and not art_only:
+        place(args.design_overlay, [0, 0, *canvas])
     return steps, rows
 
 
@@ -307,9 +309,8 @@ async def run(args, parser):
         from .knowledge import guide
         art_instruction, instruction = guide(data, ART, instruction)
     instruction += creative.branding(args)
-    args.integrate = args.creative and not args.keep_logo and not args.logo_aspect and (
-        args.logo.resolve() == (creative.KCT / "rectangle.png").resolve()
-        and all((creative.KCT / f"horizontal_{tone}.png").is_file() for tone in ("white", "navy")))
+    args.integrate = creative.adaptive_kct(args)
+    args.square_kct = args.integrate and args.logo.resolve() == (creative.KCT / "quadrangle.png").resolve()
     if args.integrate:
         instruction += (" Original horizontal logo adapts to light or dark surfaces in transparent navy or white. "
                         "Reserve clear space directly on the artwork without a dedicated logo bar.")
@@ -337,13 +338,26 @@ Preserve readable sizes. Line indices start at zero."""
         art_instruction = balanced.art_brief(creative.FREE_ART)
         instruction = creative.free_layout("".join(a+", " for a in assets), args.variants, len(args.photo), FONTS)
         instruction = instruction.replace("Fits width by shrinking.", "Break long lines before fitting.")
+        if args.integrate:
+            mark = creative.KCT / "horizontal_navy.png"
+            with Image.open(mark) as image:
+                aspect = image.width / image.height
+            args.variants["original"] = mark
+            signature = (f" Use the transparent KCT signature ({aspect:.2f}:1, navy or white) "
+                         "directly on a quiet part of the artwork. Align it with the headline. "
+                         "Allow about 56% of canvas width when alone, 40-48% beside partners. "
+                         "Leave breathing room above and below. No tile, plate or logo bar.")
+            data["logo_placement"] = "Use this geometry instead of the source logo shape." + signature
+            instruction += signature
+        else:
+            instruction += (" Reserve a calm top area for a prominent logo visible on a phone. "
+                            "For horizontal institutional marks allow 40-46% of canvas width, "
+                            "with clear space below.")
+        instruction += " Keep detailed textures away from small copy."
         instruction += balanced.guidance(width, args) + balanced.COMPOSE
         if args.no_art:
             instruction += balanced.NO_ART
             art_instruction = ""
-        instruction += (" Reserve a calm top area for a prominent logo visible on a phone. "
-                        "For horizontal institutional marks allow 40-46% of canvas width, "
-                        "with clear space below. Keep detailed textures away from small copy.")
         if args.knowledge:
             art_instruction, instruction = guide(data, art_instruction, instruction)
         SECOND = balanced.TYPE_REVIEW if args.no_art else balanced.REVIEW
@@ -360,7 +374,27 @@ Preserve readable sizes. Line indices start at zero."""
     out.mkdir(parents=True, exist_ok=False)
     if args.balanced:
         save(out / "copy_budget.json", data["copy_budget"])
-    if args.generate_at:
+    design = getattr(args, "background_design", False)
+    repairs = []
+    rejected_concept = False
+    guided = bool(design and args.generate_at)
+    if guided:
+        from . import direction_review, critic
+        original_brief = dict(data)
+        judge = critic.client(args.critic)
+        def build_canvas(folder, seed, rejection=None):
+            brief = dict(original_brief)
+            if rejection:
+                brief["rethink"] = rejection
+            return direction_review.build(brief, art_instruction, folder, with_deepseek,
+                                          judge, generate, args.generate_at, seed)
+    if design:
+        from . import background_designer as designer
+        early = out / "background_design"
+    if guided:
+        args.art, data = build_canvas(early, args.seed)
+        original_canvas = args.art
+    elif args.generate_at:
         direction, usage = with_deepseek(lambda llm: llm.generate_json(
             art_instruction, json.dumps(data), temperature=0.85))
         save(out / "direction.json", dict(direction=direction, usage=usage))
@@ -381,7 +415,21 @@ Preserve readable sizes. Line indices start at zero."""
             instruction += balanced.NO_ART
             SECOND = balanced.TYPE_REVIEW
         else:
-            generate(direction["prompt"], args.seed, round(height*1080/width), args.generate_at, args.art)
+            prompt = direction["prompt"]
+            generate(prompt, args.seed, round(height*1080/width), args.generate_at, args.art)
+    if design and not guided:
+        spec = designer.prepare(data, early, with_deepseek, source=args.art)
+        args.art = designer.compose(spec, early, args.art)
+        original_canvas = args.art
+        args.no_art = False
+        data["background_identity"] = dict(identity=spec.identity, reading_space=spec.reading_space)
+    if design:
+        instruction = instruction.replace(balanced.NO_ART, "")
+        instruction += (" The image is the designed canvas. Follow background_identity, adapting "
+                        "to visible geometry. Let the visual idea shape headline rhythm and alignment. "
+                        "Place the supplied mark directly in the designed top space with at least "
+                        "1.5% of canvas width as inset. Preserve the silhouette. Avoid adding a logo bar.")
+        SECOND = balanced.REVIEW
     if args.art and args.deepseek and args.creative and not args.creative_first:
         from .palette import GUIDE, palette
         colors = palette(args.art)
@@ -411,7 +459,7 @@ Preserve readable sizes. Line indices start at zero."""
         route = "standard"
         if args.critic:
             from . import critic
-            reviewer = critic.client(args.critic)
+            reviewer = judge if guided else critic.client(args.critic)
         if args.deepseek:
             save(out / "first_usage.json", usage)
             feedback = spatial_request(data, fields, plan)
@@ -453,8 +501,14 @@ Preserve readable sizes. Line indices start at zero."""
                     if reviewer:
                         critique = critic.record(out, "critique", reviewer,
                             lambda: critic.review(reviewer, data, first/"poster.png", can_generate=bool(args.generate_at)))
+                        if design and feedback["rendered"].get("background_review", {}).get("flat_dark"):
+                            critique = critic.require_variation(critique)
                         if critique:
                             route = critic.route(critique, results["first"][0], bool(args.generate_at))
+                            if design:
+                                rejected_concept = any(i["area"] == "concept" and i["severity"] == "high"
+                                                       for i in critique["issues"])
+                                repairs = designer.repair_issues(critique, route)
                             task = critic.revision_brief(critique, route)
                             feedback["independent_review"] = task
                             save(out/"revision_brief.json", task)
@@ -476,7 +530,15 @@ Preserve readable sizes. Line indices start at zero."""
                 SECOND += "\nThere is no source image. Any attached image is the prior poster only."
             try:
                 revision = None
-                if route == "regenerate":
+                if route == "regenerate" and guided:
+                    args.art, feedback = build_canvas(out/"replacement_design", args.seed+2,
+                        [i["desired_outcome"] for i in task["issues"]])
+                    preview, framing = balanced.canvas_preview(args.art, feedback["canvas"], out)
+                    images = [preview]
+                    feedback["art_palette"] = palette(args.art)
+                    instruction = layout_instruction
+                    SECOND = framing + "\nCompose anew for this replacement artwork. Return the complete plan."
+                elif route == "regenerate":
                     replacement = out/"replacement.png"
                     fresh, art_usage = with_deepseek(lambda llm: llm.generate_json(
                         creative.FREE_ART, json.dumps(dict(data, independent_review=task)), temperature=.85))
@@ -533,6 +595,30 @@ Preserve readable sizes. Line indices start at zero."""
                 print(f"Could not render {name}: {exc}")
         if not results:
             raise ValueError(f"No renderable draft in {out}")
+        if design:
+            status = "skipped"
+            if repairs and "revision" in results:
+                status = "unchanged"
+                late = out / "background_repair"
+                try:
+                    if designer.refine(out/"revision", late, with_deepseek,
+                                       data["background_identity"], repairs):
+                        updated = copy(args)
+                        updated.design_overlay = late / "overlay.png"
+                        candidate = late / "candidate"
+                        candidate.mkdir()
+                        scored = await render_candidate(updated, data, fields, revision, candidate,
+                                                        [*paths, updated.design_overlay], regions)
+                        status = "rejected"
+                        if all(a <= b for a,b in zip(scored[0], results["revision"][0])):
+                            for file in candidate.iterdir():
+                                if file.is_file():
+                                    shutil.copyfile(file, out/"revision"/file.name)
+                            results["revision"] = scored
+                            status = "applied to revision"
+                except (ValueError, RuntimeError, OSError, httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+                    status = "fallback " + type(exc).__name__
+            save(out/"background_status.json", dict(status=status, findings=repairs))
         shrink = []
         if len(results) == 2:
             shrink = regressions(results["first"][1], results["revision"][1])
@@ -553,10 +639,26 @@ Preserve readable sizes. Line indices start at zero."""
                     break
                 verdicts.append(verdict)
             winner, selection_reason = critic.decision(winner, verdicts, {k:v[0] for k,v in results.items()}, shrink)
+        if design:
+            eligible = [name for name in results
+                        if not (rejected_concept and name == "first")
+                        and not designer.read(out/name, "background_review")["flat_dark"]]
+            if winner not in eligible:
+                if not eligible:
+                    raise ValueError("No draft cleared concept and dark-field checks. Drafts retained for review.")
+                alternative = eligible[0]
+                if results[alternative][0][:2] > results[winner][0][:2] or (alternative == "revision" and shrink):
+                    raise ValueError("Background repair risks readability. Drafts retained for review.")
+                winner, selection_reason = alternative, "cleared concept and dark-field checks"
         save(out / "selection.json", dict(selected=winner, reason=selection_reason, local_winner=local_winner, route=route, smaller_fields=shrink,
              scores={k: v[0] for k, v in results.items()},
              priority=["critical", "typography", "visibility", "consistency"] if args.balanced else
                       ["critical", "typography", "spatial"][:rank], tie="first"))
+        if design:
+            selected_art = args.art if route == "regenerate" and winner == "revision" else original_canvas
+            if (out/"background.png").exists():
+                shutil.copyfile(out/"background.png", early/"source.png")
+            shutil.copyfile(selected_art, out/"background.png")
         creative.comparison(out, results, winner)
         for path in (out / winner).iterdir():
             if path.is_file():
@@ -643,12 +745,15 @@ async def render_candidate(args, data, fields, plan, out, paths, regions=None):
             await vc.export(out / "surface.png")
             args.skip_logo = False
         if adaptive:
-            choice, scores, position = creative.locate_mark(out / "surface.png", plan, rows, data["canvas"], prominent=True)
+            if args.square_kct:
+                choice, scores, position = creative.from_square(out / "surface.png", plan, rows, data["canvas"])
+            else:
+                choice, scores, position = creative.locate_mark(out / "surface.png", plan, rows, data["canvas"], prominent=True)
+            logo_report["supplied"] = args.logo.name
             logo_report.update(selected=choice or "original", contrast=scores, position=position)
             plan = dict(plan, logo=position)
             save(out / "plan.json", plan)
-            if choice:
-                args.variants["original"] = creative.KCT / f"horizontal_{choice}.png"
+            args.variants["original"] = creative.KCT / f"horizontal_{choice}.png" if choice else args.logo
             steps, rows = commands(args, (width, height), fields, plan)
         backdrop, _ = commands(args, (width, height), fields, plan, include_text=False)
         await vc.command("file.new", name="Backdrop", width=width, height=height)
@@ -664,6 +769,10 @@ async def render_candidate(args, data, fields, plan, out, paths, regions=None):
     if adaptive or args.balanced:
         logo_report["phone"] = creative.phone_mark(out/"poster.png", out/"surface.png",
             args.variants[variant], plan["logo"], args.logo_aspect if variant == "original" else None)
+        if (adaptive and args.square_kct and not choice and not args.photo
+                and plan["logo"][2] < .20 * width):
+            logo_report["phone"]["issues"].append(
+                "Small standalone KCT tile. Reserve clear space above the headline for the horizontal signature.")
         save(out/"logo.json", logo_report)
     save(out / "typography.json", report)
     if args.balanced:

@@ -24,7 +24,7 @@ def client(model):
 
 
 class Issue(BaseModel):
-    area: Literal["hierarchy", "typography", "spacing", "branding", "imagery", "contrast", "accuracy", "composition", "concept"]
+    area: Literal["hierarchy", "typography", "spacing", "branding", "imagery", "contrast", "accuracy", "composition", "concept", "background"]
     severity: Literal["low", "medium", "high"]
     observation: str = Field(min_length=3)
     impact: str = Field(min_length=3)
@@ -172,9 +172,16 @@ def ask(llm, data, paths, schema, prompt):
 
 
 def review(llm, data, poster, *, can_generate=False):
-    constraint = ("Use regenerate only if no layout can rescue the artwork. It replaces the entire picture."
+    constraint = ("Choose regenerate if the visual premise misrepresents the message or falls short of the occasion, even when technically readable. Use concept/high for this."
                   if can_generate else "Artwork is fixed. Never choose regenerate.")
-    return ask(llm, data, [poster], Critique, REVIEW + "\n" + constraint)
+    prompt = REVIEW
+    if data.get("background_identity"):
+        prompt = prompt.replace("branding|imagery|contrast|accuracy", "branding|imagery|contrast|accuracy|background")
+        prompt += ("\nUse area background for a visible failure of tonal structure, motif, "
+                   "or continuity between the artwork and reading space. Identify location and impact. "
+                   "Distinguish intentional negative space from unfinished space. Use imagery for "
+                   "subject problems. Reserve medium or high severity for necessary repairs.")
+    return ask(llm, data, [poster], Critique, prompt + "\n" + constraint)
 
 
 def compare(llm, data, candidates, reverse=None):
@@ -191,6 +198,9 @@ def compare(llm, data, candidates, reverse=None):
 
 
 def route(critique, scores, can_generate):
+    if any(i["area"] == "concept" and i["severity"] == "high"
+           for i in critique.get("issues", [])):
+        return "regenerate" if can_generate else "major"
     choice = critique["route"]
     if choice == "accept" and any(scores[:3]):
         return "minor"
@@ -207,6 +217,7 @@ def revision_brief(critique, applied):
         "typography": "Revisit emphasis, weight, spacing and line breaks as a system.",
         "hierarchy": "Make the reading order reflect what the audience needs first.",
         "spacing": "Regroup related details and check actual ink boundaries.",
+        "background": "Keep the text legible. A specialist handles background continuity.",
         "composition": "Redistribute space across the canvas and protect the subject.",
         "branding": "Use the supplied mark with clear space and local contrast.",
         "imagery": "Protect key subjects when adjusting framing or text placement.",
@@ -232,6 +243,8 @@ def decision(local, comparisons, scores, shrink):
         return "revision", "both orders prefer revision"
     if votes == ["first", "first"]:
         return "first", "both orders prefer original"
+    if revised[:3] < first[:3]:
+        return "revision", "tie resolved by measured improvements"
     return "first", "tie or disagreement"
 
 
@@ -251,3 +264,17 @@ def record(out, name, llm, call):
         answer = None
     (out/f"{name}.json").write_text(json.dumps(report,indent=2),encoding="utf8")
     return answer
+
+
+def require_variation(critique):
+    """A measured flat field warrants repair even if the reviewer accepts it."""
+    result = dict(critique or {"route":"minor", "issues":[], "preserve":""})
+    if result["route"] == "accept":
+        result["route"] = "minor"
+    if not any(i["area"] == "background" and i["severity"] != "low" for i in result["issues"]):
+        result["issues"] = [*result["issues"], dict(
+            area="background", severity="medium",
+            observation="A broad reading region is uniformly dark at preview size.",
+            impact="The reading area feels disconnected from the main visual.",
+            desired_outcome="Create distinct light and midtone structure across the reading area while preserving contrast.")]
+    return result

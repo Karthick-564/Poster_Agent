@@ -146,6 +146,46 @@ def comparison(out, results, winner):
 KCT = Path(__file__).resolve().parents[2] / "brands/kct/logos"
 
 
+def adaptive_kct(args):
+    """Only switch between known local KCT assets, never infer identity from a filename."""
+    if not args.creative or args.keep_logo or args.logo_aspect or args.logo_variant:
+        return False
+    originals = [KCT / "rectangle.png"]
+    if args.balanced:
+        originals.append(KCT / "quadrangle.png")
+    return (args.logo.resolve() in [p.resolve() for p in originals]
+            and all((KCT / f"horizontal_{tone}.png").is_file() for tone in ("white", "navy")))
+
+
+def from_square(surface, plan, rows, canvas):
+    """Fit a standalone horizontal signature into the available header of a square-logo plan."""
+    w, h = canvas
+    x, y, size = plan["logo"]
+    center = x + size/2
+    # Keep the original alignment, including left/right-aligned compositions.
+    widths = [round(w*fraction) for fraction in (.56, .48, .40)]
+    if size >= .4*w:
+        widths = [size] + [width for width in widths if width < size]
+    alternate = None
+    for width in widths:
+        if center < w/3:
+            left = x
+        elif center > 2*w/3:
+            left = x + size - width
+        else:
+            left = round((w-width)/2)
+        left = max(round(.04*w), min(round(.96*w)-width, left))
+        top = max(round(.035*w), min(y, round(.05*h)))
+        candidate = dict(plan, logo=[left, top, width])
+        tone, scores, box = locate_mark(surface, candidate, rows, canvas, prefer_alignment=True)
+        if tone and box[0] == left:
+            return tone, scores, box
+        if tone and alternate is None:
+            alternate = tone, scores, box
+    # Do not use a wide candidate box for the much taller original square.
+    return alternate or (None, {}, plan["logo"])
+
+
 def integrated_mark(surface, box):
     """Check contrast where the actual letters and emblem will land."""
     from .typography import luminance
@@ -170,7 +210,7 @@ def integrated_mark(surface, box):
     return (best if scores[best] >= 4.5 else None), scores
 
 
-def locate_mark(surface, plan, rows, canvas, *, prominent=False):
+def locate_mark(surface, plan, rows, canvas, *, prominent=False, prefer_alignment=False):
     """Keep a passing position, otherwise search the top band for clear space."""
     w, h = canvas
     x, y, width = plan["logo"]
@@ -194,11 +234,13 @@ def locate_mark(surface, plan, rows, canvas, *, prominent=False):
     pad = round(.015*w)
     with Image.open(surface) as source:
         surface = source.convert("RGB")
+    # Project a near-edge request onto the legal margin before trying coarse offsets.
+    y = max(y, pad)
     choice, scores = integrated_mark(surface, [x, y, width, height])
-    best = fallback = None
+    best = fallback = passing = None
     for u in dict.fromkeys([x, round(w*.05), round((w-width)/2), round(w*.95-width),
                             round(w*.15), round(w*.85-width)]):
-        for v in dict.fromkeys([y, round(.02*h), round(.05*h), round(.06*h)]):
+        for v in dict.fromkeys([y, round(.02*h), round(.05*h), round(.06*h), pad]):
             if u < pad or u+width > w-pad or v < pad or v+height > h*.18:
                 continue
             if any(u < c+pad and u+width > a-pad and v < d+pad and v+height > b-pad
@@ -211,13 +253,17 @@ def locate_mark(surface, plan, rows, canvas, *, prominent=False):
                     for a,b,c,d in occupied):
                 fallback = (None, values, [u,v,width])
             if prominent and tone and values[tone] < 7:
+                # A transparent mark that passes contrast beats an unrelated opaque tile.
+                if passing is None or values[tone] > passing[0]:
+                    passing = (values[tone], tone, values, [u, v, width])
                 continue
             if tone:
                 candidate = (values[tone], tone, values, [u, v, width])
-                if (u, v) == (x, y):
+                if (u, v) == (x, y) or (prefer_alignment and u == x):
                     return candidate[1:]
                 if best is None or candidate[0] > best[0]:
                     best = candidate
+    best = best or passing
     return best[1:] if best else fallback or (None, scores, plan["logo"])
 
 
@@ -286,8 +332,8 @@ class ArtSelection(Exploration):
 
 
 FREE_ART = """Act as a poster art director. Propose three distinct visual ideas for this
-specific brief. Start with what the subject does or how it is made. Let that
-action, structure or material determine the composition. Follow explicit user style.
+specific brief. Start with what the audience should understand and feel. Let the
+main benefit or achievement determine the composition. Follow explicit user style.
 Explore different media and spatial arrangements, e.g. dimensional craft, editorial
 photography, expressive illustration, experimental type, print or collage.
 Each idea must still communicate the subject in a thumbnail with the words removed.
